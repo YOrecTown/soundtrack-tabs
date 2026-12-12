@@ -1,0 +1,45 @@
+.soundtrack-tabs{position:fixed;z-index:91;inset:auto 12px 57px auto;display:flex;flex-direction:column;align-items:flex-end;gap:6px;max-width:calc(100vw - 24px);color:#f3f5ff;font:normal 13px/1.35 system-ui,sans-serif;pointer-events:none}
+.soundtrack-tabs.st-left{left:12px;right:auto;align-items:flex-start}
+.soundtrack-tabs *{box-sizing:border-box}
+.soundtrack-tabs [hidden]{display:none!important}
+.soundtrack-tabs :is(.st-dock,.st-video,.st-admin){pointer-events:auto;background:#202632;color:#f3f5ff;border:1px solid #6f7a94;border-radius:8px;box-shadow:0 6px 22px #0007;padding:.45rem .6rem}
+.soundtrack-tabs .st-dock{width:min(360px,calc(100vw - 28px));display:flex;align-items:flex-start;justify-content:space-between;gap:.45rem;flex-wrap:wrap}
+.soundtrack-tabs .st-dock details{flex:1}
+.soundtrack-tabs .st-dock summary{font-weight:750;cursor:pointer;padding:.33rem 0;color:#e1e9ff}
+.soundtrack-tabs :is(.st-row,.st-strip,.st-form){display:flex;gap:.42rem;flex-wrap:wrap;align-items:center;margin:.26rem 0}
+.soundtrack-tabs .st-strip{justify-content:space-between}
+.soundtrack-tabs .st-song{flex:1 1 100%;display:flex;gap:.35rem .6rem;align-items:center;flex-wrap:wrap}
+.soundtrack-tabs .st-song strong{flex:1 1 180px;overflow-wrap:anywhere}
+.soundtrack-tabs .st-muted{margin:.12rem 0;color:#c5cde1}
+.soundtrack-tabs .st-song .st-muted{flex:1 1 100%;font-size:12px}
+.soundtrack-tabs a{color:#b9d7ff;text-decoration:underline}
+.soundtrack-tabs button,.soundtrack-tabs input[type=text]{min-height:30px;font:inherit;background:#303a50;color:#fff;border:1px solid #6b7896;border-radius:5px;padding:3px 8px;box-shadow:none;width:auto}
+.soundtrack-tabs button:hover:not(:disabled),.soundtrack-tabs button[aria-pressed=true]{background:#365989;border-color:#accbff;color:#fff}
+.soundtrack-tabs :is(button,summary):focus-visible{outline:2px solid #b9d7ff;outline-offset:1px}
+.soundtrack-tabs button:disabled{opacity:.42}
+.soundtrack-tabs input[type=text]{flex:1;min-width:9rem}
+.soundtrack-tabs input[type=text]::placeholder{color:#c1cce3}
+.soundtrack-tabs input[type=range]{width:100px;accent-color:#86b5ff}
+.soundtrack-tabs .st-tabs{display:flex;gap:.35rem;overflow:auto;padding:.22rem 0}
+.soundtrack-tabs .st-tabs button{flex:0 0 auto;white-space:nowrap}
+.soundtrack-tabs .st-admin{width:min(560px,calc(100vw - 28px));max-height:min(47vh,500px);overflow:auto}
+.soundtrack-tabs:not(:has(.st-video:not([hidden]))) .st-admin{max-height:min(68vh,620px)}
+.soundtrack-tabs .st-video{width:min(360px,calc(100vw - 28px));padding:4px;}
+.soundtrack-tabs .st-frame{height:200px;width:100%;min-width:200px;background:#111720}
+.soundtrack-tabs .st-frame iframe{height:200px;width:100%;border:0;display:block}
+.soundtrack-tabs .st-list{list-style:none;padding:0;margin:.4rem 0}
+.soundtrack-tabs .st-list li{display:flex;gap:.35rem;align-items:center;padding:.3rem .24rem;border-top:1px solid #53617b}
+.soundtrack-tabs .st-list li span{flex:1;min-width:0;overflow-wrap:anywhere}
+.soundtrack-tabs .st-list li.st-active{background:#263e63}
+.soundtrack-tabs .st-song button.st-needs-listen{background:#a50e29;color:#fff;border:2px solid #ff7b88;font-weight:800}
+.soundtrack-tabs .st-song button.st-needs-listen:hover:not(:disabled){background:#c41936}
+.soundtrack-tabs .st-listeners{background:#182131;border:1px solid #4d617d;border-radius:6px;padding:.4rem .55rem;margin:.5rem 0}
+.soundtrack-tabs .st-listeners h4{margin:.05rem 0 .25rem;font-size:13px;font-weight:750}
+.soundtrack-tabs .st-roster{list-style:none;padding:0;margin:0;max-height:150px;overflow:auto}
+.soundtrack-tabs .st-listener{display:flex;align-items:center;justify-content:space-between;gap:.45rem;padding:.27rem .1rem;border-top:1px solid #3c4d67}
+.soundtrack-tabs .st-listener strong{overflow-wrap:anywhere;min-width:0}
+.soundtrack-tabs .st-chip{display:inline-block;padding:.12rem .38rem;background:#343e55;border-radius:.3rem;color:#f5f7ff;white-space:normal;text-align:right;font-size:12px}
+.soundtrack-tabs :is(.st-chip.st-off,.st-chip.st-error,.st-chip.st-click){background:#751b2f;color:#fff}
+.soundtrack-tabs :is(.st-chip.st-playing,.st-chip.st-waiting){background:#255f49;color:#fff}
+.soundtrack-tabs :is(.st-chip.st-loading,.st-chip.st-hidden,.st-chip.st-paused,.st-chip.st-muted){background:#6d4916;color:#fff}
+.soundtrack-tabs .st-chip.st-localpause{background:#6d4916;color:#fff}

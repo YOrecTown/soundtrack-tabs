@@ -1,0 +1,37 @@
+name: Release Soundtrack Tabs
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --test
+      - name: Build Foundry package and manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/package
+          cp -r scripts styles dist/package/
+          node <<'JS'
+          const fs=require("node:fs");
+          const m=JSON.parse(fs.readFileSync("module.json","utf8"));
+          const tag=process.env.GITHUB_REF_NAME;
+          if(m.id!=="soundtrack-tabs"||tag!=="v"+m.version)throw Error("Tag and manifest version must match");
+          m.url=process.env.GITHUB_SERVER_URL+"/"+process.env.GITHUB_REPOSITORY;
+          m.manifest=m.url+"/releases/latest/download/module.json";
+          m.download=m.url+"/releases/download/"+tag+"/"+m.id+".zip";
+          for(const path of [...m.esmodules,...m.styles])if(!fs.statSync("dist/package/"+path).isFile())throw Error("Missing file: "+path);
+          fs.writeFileSync("dist/package/module.json",JSON.stringify(m,null,2)+"\n");
+          JS
+          (cd dist/package && zip -qr ../soundtrack-tabs.zip module.json scripts styles)
+          cp dist/package/module.json dist/module.json
+          unzip -tq dist/soundtrack-tabs.zip
+          unzip -p dist/soundtrack-tabs.zip module.json | cmp - dist/module.json
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/module.json dist/soundtrack-tabs.zip --verify-tag --title "Soundtrack Tabs ${GITHUB_REF_NAME#v}" --generate-notes

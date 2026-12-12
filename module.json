@@ -1,0 +1,23 @@
+{
+  "id": "soundtrack-tabs",
+  "title": "Саундтрек: вкладки настроения",
+  "description": "Синхронный YouTube-плеер: вкладки плейлистов мастера и личная громкость.",
+  "version": "0.1.2",
+  "compatibility": {
+    "minimum": "14",
+    "verified": "14",
+    "maximum": "14"
+  },
+  "esmodules": [
+    "scripts/main.mjs"
+  ],
+  "styles": [
+    "styles/player.css"
+  ],
+  "authors": [
+    {
+      "name": "dot"
+    }
+  ],
+  "socket": true
+}
