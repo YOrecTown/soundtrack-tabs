@@ -33,6 +33,7 @@ test("GM add form saves browser and rich clipboard URLs but rejects a playlist b
   const controls={};
   events.getSceneControlButtons(controls);
   assert.equal(controls["soundtrack-tabs"].icon,"fa-solid fa-music");
+  assert.equal(controls["soundtrack-tabs"].order,-100);
   const dock=document.body.all(e=>e.className==="st-dock")[0];
   const video=document.body.all(e=>e.className==="st-video")[0];
   assert.equal(dock.hidden,true);

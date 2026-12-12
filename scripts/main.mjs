@@ -134,7 +134,10 @@ function updateLabels(){
   joinBtn.textContent=!joined?"Слушать":localError?"Повторить подключение":blocked?"Включить воспроизведение":pending?"Подключение…":"Отключить у себя";
   joinBtn.disabled=pending;
   videoPanel.hidden=!joined||!isActive();
-  status.textContent=localError || (!isActive()?(isGM()?"Открой «Плейлисты», чтобы выбрать трек.":!joined?"Нажми «Слушать», чтобы подключить музыку.":"Подключено. Жду трек от мастера."):!joined?"Нажми «Слушать», чтобы открыть плеер YouTube.":blocked?"Браузер ждёт нажатия. Можно нажать ▶ прямо в плеере.":state.mode==="paused"?"Мастер поставил паузу.":hasPlayed?"Подключено к общему треку.":"Подключаюсь к общему треку…");
+  const localState=ytReady ? player?.getPlayerState?.() : null;
+  const localStatus=!document.hidden && state?.mode==="playing" && joined && !blocked?
+    localState===3?"YouTube загружает звук…":localState===2&&hasPlayed?"Пауза у тебя. Нажми ▶ в плеере YouTube.":"":"";
+  status.textContent=localError || localStatus || (!isActive()?(isGM()?"Открой «Плейлисты», чтобы выбрать трек.":!joined?"Нажми «Слушать», чтобы подключить музыку.":"Подключено. Жду трек от мастера."):!joined?"Нажми «Слушать», чтобы открыть плеер YouTube.":blocked?"Браузер ждёт нажатия. Можно нажать ▶ прямо в плеере.":state.mode==="paused"?"Мастер поставил паузу.":hasPlayed?"Подключено к общему треку.":"Подключаюсь к общему треку…");
   refreshMusicButton();
   sendReport();
   if(isGM() && admin && !admin.hidden){updateTransport();renderRoster();}
@@ -348,7 +351,7 @@ function refreshMusicButton(){
   }
 }
 Hooks.on?.("getSceneControlButtons", controls=>{
-  controls[M]={name:M,title:"Музыка",icon:"fa-solid fa-music",order:100,visible:true,tools:{},onChange(_event,active){if(active)setPanel(!panelOpen);}};
+  controls[M]={name:M,title:"Музыка",icon:"fa-solid fa-music",order:-100,visible:true,tools:{},onChange(_event,active){if(active)setPanel(!panelOpen);}};
 });
 Hooks.on?.("renderSceneControls",()=>{
   const b=document.querySelector('[data-control="soundtrack-tabs"]');
