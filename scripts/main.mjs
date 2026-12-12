@@ -5,7 +5,7 @@ let joined=false, blocked=false, hasPlayed=false, previous="", lastSeek=0, inter
 let optedOut=false, didInteract=false, lastGesture=0, statusKey="", statusesTimer, playProbe=0;
 const listeners=new Map();
 const CHANNEL="module."+M;
-let roster;
+let roster, badge, panelOpen=false;
 let controls, admin, showAdmin=false, videoPanel, frame, joinBtn, trackLabel, status, slider, sliderOut, external;
 const newId=()=>foundry.utils.randomID(12);
 const clock=()=>Number.isFinite(game.time?.serverTime) ? game.time.serverTime : Date.now();
@@ -117,7 +117,7 @@ function watchAutoplay(){
   },2800);
 }
 function earlyGesture(e){
-  if(e.isTrusted===false||e.target?.closest?.(".soundtrack-tabs"))return;
+  if(e.isTrusted===false||e.target?.closest?.('.soundtrack-tabs,[data-control="soundtrack-tabs"]'))return;
   didInteract=true;
   if(optedOut||!isActive()||document.hidden||Date.now()-lastGesture<650)return;
   lastGesture=Date.now();
@@ -130,11 +130,12 @@ function updateLabels(){
   external.hidden=!isActive();
   if(isActive())external.href="https://www.youtube.com/watch?v="+state.video;
   joinBtn.hidden=false;
-  joinBtn.classList.toggle("st-needs-listen",!joined||blocked||!!localError);
+  joinBtn.classList.toggle("st-needs-listen",!optedOut&&(!joined||blocked||!!localError));
   joinBtn.textContent=!joined?"Слушать":localError?"Повторить подключение":blocked?"Включить воспроизведение":pending?"Подключение…":"Отключить у себя";
   joinBtn.disabled=pending;
   videoPanel.hidden=!joined||!isActive();
   status.textContent=localError || (!isActive()?(isGM()?"Открой «Плейлисты», чтобы выбрать трек.":!joined?"Нажми «Слушать», чтобы подключить музыку.":"Подключено. Жду трек от мастера."):!joined?"Нажми «Слушать», чтобы открыть плеер YouTube.":blocked?"Браузер ждёт нажатия. Можно нажать ▶ прямо в плеере.":state.mode==="paused"?"Мастер поставил паузу.":hasPlayed?"Подключено к общему треку.":"Подключаюсь к общему треку…");
+  refreshMusicButton();
   sendReport();
   if(isGM() && admin && !admin.hidden){updateTransport();renderRoster();}
 }
@@ -327,21 +328,54 @@ function renderAdmin(){
   admin.append(rename,form,selected.tracks.length?list:node("p","Пока пусто. Вставь ссылку на ролик и нажми «＋ Трек».","st-muted"));
   updateTransport();
 }
+function setPanel(open){
+  panelOpen=!!open;
+  if(controls)controls.hidden=!panelOpen;
+  if(admin)admin.hidden=!panelOpen||!showAdmin;
+  if(panelOpen&&showAdmin)renderAdmin();
+  updateLabels();
+}
+function needsMusic(){
+  return !isGM()&&!optedOut&&(!optedOut&&(!joined||blocked||!!localError));
+}
+function refreshMusicButton(){
+  const urgent=needsMusic();
+  for(const b of [badge,document.querySelector?.('[data-control="soundtrack-tabs"]')]){
+    if(!b)continue;
+    b.classList.toggle("st-music-alert",urgent);
+    b.setAttribute("aria-expanded",String(panelOpen));
+    b.setAttribute("aria-label",urgent?"Музыка: нажми, чтобы подключить звук":"Музыка: открыть или свернуть настройки");
+  }
+}
+Hooks.on?.("getSceneControlButtons", controls=>{
+  controls[M]={name:M,title:"Музыка",icon:"fa-solid fa-music",order:100,visible:true,tools:{},onChange(_event,active){if(active)setPanel(!panelOpen);}};
+});
+Hooks.on?.("renderSceneControls",()=>{
+  const b=document.querySelector('[data-control="soundtrack-tabs"]');
+  if(b&&!b.dataset.stBound){
+    b.dataset.stBound="1";
+    b.addEventListener("click",event=>{event.preventDefault();event.stopPropagation();setPanel(!panelOpen);});
+  }
+  refreshMusicButton();
+});
 function createUI(){
   root=node("div",null,"soundtrack-tabs");
-  root.id="soundtrack-tabs-ui";root.classList.toggle("st-left",game.settings.get(M,"dockLeft"));
+  root.id="soundtrack-tabs-ui";
+  badge=directly("♫",()=>setPanel(!panelOpen),"Открыть или свернуть музыку");
+  badge.className="st-music-badge";
   controls=node("div",null,"st-dock");
-  const details=node("details");
-  const head=node("summary","♫ Музыка");
-  details.append(head);
-  const line=node("div",null,"st-row");
+  controls.hidden=true;
+  const titleBar=node("div",null,"st-panel-header");
+  titleBar.append(node("strong","Музыка"),directly("×",()=>setPanel(false),"Свернуть настройки музыки"));
+  controls.append(titleBar);
+  const line=node("div",null,"st-row st-personal-volume");
   const volLabel=node("label","Моя громкость");
   slider=node("input");slider.type="range";slider.min="0";slider.max="100";slider.value=volume; slider.id="soundtrack-tabs-volume";volLabel.htmlFor=slider.id;
   sliderOut=node("output",volume+"%");
   slider.addEventListener("input",()=>{volume=clampVolume(slider.value);sliderOut.textContent=volume+"%";if(ytReady)player.setVolume(volume);updateLabels();});
   slider.addEventListener("change",()=>{game.settings.set(M,"myVolume",volume).catch(notify);});
-  line.append(volLabel,slider,sliderOut);details.append(line);controls.append(details,button("⇄",()=>game.settings.set(M,"dockLeft",!game.settings.get(M,"dockLeft")),"Перенести музыкальную панель на другую сторону"));
-  if(isGM())controls.append(button("Плейлисты",()=>{showAdmin=!showAdmin;admin.hidden=!showAdmin;if(showAdmin)renderAdmin();}));
+  line.append(volLabel,slider,sliderOut);controls.append(line);
+  if(isGM())controls.append(button("Плейлисты",()=>{showAdmin=!showAdmin;admin.hidden=!showAdmin||!panelOpen;if(showAdmin)renderAdmin();}));
   trackLabel=node("strong");
   joinBtn=directly("Слушать",handleJoin);
   status=node("p",null,"st-muted");status.role="status";
@@ -351,7 +385,7 @@ function createUI(){
   videoPanel=node("div",null,"st-video");videoPanel.hidden=true;
   frame=node("div",null,"st-frame");videoPanel.append(frame);
   admin=node("section",null,"st-admin");admin.hidden=true;admin.setAttribute("aria-label","Плейлисты мастера");
-  root.append(admin,videoPanel,controls);
+  root.append(badge,admin,videoPanel,controls);
   document.body.append(root);updateLabels();
 }
 Hooks.once("init",()=>{
@@ -387,4 +421,3 @@ Hooks.once("ready",()=>{
   });
   window.addEventListener("pagehide",e=>{if(!e.persisted){clearInterval(interval);clearInterval(statusesTimer);endPlayer();}},{once:true});
 });
-
