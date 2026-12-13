@@ -133,3 +133,22 @@ export function fitPanel(box,w,h,minW,minH) {
   const height=clip(box.height,Math.min(minH,usableH),usableH);
   return {x:clip(box.x,8,w-width-8),y:clip(box.y,8,h-height-8),width,height};
 }
+
+export function trackSources(track) {
+  const sources=[];
+  if(playable(track))sources.push({kind:"audio",audio:track.audio});
+  if(validVideo(track?.video))sources.push({kind:"youtube",video:track.video});
+  return sources;
+}
+export function videoDock(bounds,w,h,right=w) {
+  const size=200,gap=8;
+  const end=Math.min(w,Math.max(size+2*gap,right));
+  const maxX=Math.max(gap,end-size-gap),maxY=Math.max(gap,h-size-72);
+  if(bounds&&[bounds.left,bounds.top,bounds.right,bounds.bottom].every(Number.isFinite)){
+    if(bounds.right+gap<=maxX)return {x:Math.max(gap,Math.ceil(bounds.right+gap)),y:maxY};
+    if(bounds.left-size-gap>=gap)return {x:Math.min(maxX,Math.floor(bounds.left-size-gap)),y:maxY};
+    if(bounds.bottom+gap<=maxY)return {x:maxX,y:Math.max(gap,Math.ceil(bounds.bottom+gap))};
+    if(bounds.top-size-gap>=gap)return {x:maxX,y:Math.min(maxY,Math.floor(bounds.top-size-gap))};
+  }
+  return {x:maxX,y:maxY};
+}

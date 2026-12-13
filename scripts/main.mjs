@@ -1,6 +1,6 @@
-import {MODULE as M,DEFAULT_TABS,inspectVideo,pasteVideo,position,clampVolume,validVideo,inspectAudio,playable,fitPanel,STATUS_LABELS,listenerCode,reconnectState} from "./core.mjs";
+import {MODULE as M,DEFAULT_TABS,inspectVideo,pasteVideo,position,clampVolume,validVideo,inspectAudio,playable,fitPanel,videoDock,youtubeError,trackSources,STATUS_LABELS,listenerCode,reconnectState} from "./core.mjs";
 
-let library, state, volume, tab, root, player, interval, serial=Promise.resolve(), localError="";
+let youtube, ytKey, ytScript, ytLoad, ytDock, ytMount, dockFrame, hasVideoPlayed=false, library, state, volume, tab, root, player, interval, serial=Promise.resolve(), localError="";
 let joined=false, blocked=false, pending=false, lastSeek=0, generation=0, playAttempt=0;
 let optedOut=false, didInteract=false, statusKey="", statusesTimer;
 const listeners=new Map();
@@ -10,7 +10,8 @@ let controls, admin, showAdmin=false, joinBtn, trackLabel, status, slider, slide
 const newId=()=>foundry.utils.randomID(12);
 const clock=()=>Number.isFinite(game.time?.serverTime) ? game.time.serverTime : Date.now();
 const isGM=()=>!!game.user?.isGM;
-const isActive=()=>playable(state) && ["playing","paused"].includes(state?.mode);
+const isVideo=()=>!playable(state)&&validVideo(state?.video);
+const isActive=()=>(playable(state)||isVideo()) && ["playing","paused"].includes(state?.mode);
 const notify=(e)=>ui.notifications?.error("Саундтрек: "+(e.message||e));
 const clone=(o)=>foundry.utils.deepClone(o);
 function node(tag, name, cls) { const n=document.createElement(tag); if (name) n.textContent=name; if(cls)n.className=cls; return n; }
@@ -27,6 +28,7 @@ function directly(text, cb, title) {
 function textInput(label, placeholder) { const t=node("input"); t.type="text"; t.placeholder=placeholder||""; t.setAttribute("aria-label",label); return t; }
 function validTitle(v) { return String(v ?? "").trim().slice(0,100); }
 function sync(force=false) {
+  if(isVideo()){syncVideo(force);return;}
   if(!player||!joined||!isActive()||localError) return;
   if(player.readyState>=1 && (force || (state.mode==="playing" && !player.paused && Date.now()-lastSeek>5500))){
     const target=position(state,clock());
@@ -47,14 +49,124 @@ function sync(force=false) {
     }).finally(()=>{if(player===current&&attempt===playAttempt){pending=false;updateLabels();}});
   }
 }
+function isPlaying(){
+  return isVideo()?youtube?.getPlayerState?.()===1:!!player&&!player.paused&&player.readyState>=3;
+}
+function placeVideo(){
+  if(!ytDock||ytDock.hidden)return;
+  const c=globalThis.canvas;
+  const r=c?.dimensions?.rect||c?.dimensions?.sceneRect;
+  const matrix=c?.stage?.worldTransform;
+  let bounds;
+  if(r&&matrix?.apply){
+    const first=matrix.apply({x:r.x,y:r.y});
+    const last=matrix.apply({x:r.x+r.width,y:r.y+r.height});
+    const surface=(c.app?.renderer?.canvas||c.app?.view)?.getBoundingClientRect?.();
+    const screen=c.app?.renderer?.screen;
+    const sx=surface?.width&&screen?.width?surface.width/screen.width:1;
+    const sy=surface?.height&&screen?.height?surface.height/screen.height:1;
+    bounds={left:(surface?.left||0)+Math.min(first.x,last.x)*sx,top:(surface?.top||0)+Math.min(first.y,last.y)*sy,
+      right:(surface?.left||0)+Math.max(first.x,last.x)*sx,bottom:(surface?.top||0)+Math.max(first.y,last.y)*sy};
+  }
+  const sidebar=document.querySelector?.("#sidebar")?.getBoundingClientRect?.();
+  const maxRight=sidebar&&sidebar.width>100&&sidebar.right>=window.innerWidth-12 ? sidebar.left : window.innerWidth;
+  const pos=videoDock(bounds,window.innerWidth,window.innerHeight,maxRight);
+  ytDock.style.left=pos.x+"px";ytDock.style.top=pos.y+"px";
+}
+function scheduleDock(){
+  if(dockFrame||!ytDock||ytDock.hidden)return;
+  if(typeof requestAnimationFrame!=="function"){placeVideo();return;}
+  dockFrame=requestAnimationFrame(()=>{dockFrame=0;placeVideo();});
+}
+function getYouTube(){
+  if(globalThis.YT?.Player)return Promise.resolve(globalThis.YT);
+  if(!ytLoad){
+    ytLoad=new Promise((resolve,reject)=>{
+      const script=ytScript=document.createElement("script");script.src="https://www.youtube.com/iframe_api";script.async=true;
+      const watch=setInterval(()=>{if(globalThis.YT?.Player){clearInterval(watch);clearTimeout(timeout);resolve(globalThis.YT);}},100);
+      const fail=()=>{clearInterval(watch);clearTimeout(timeout);script.remove();if(ytScript===script)ytScript=null;reject(new Error("YouTube недоступен. Для этого игрока нужен доступ к YouTube."));};
+      const timeout=setTimeout(fail,12000);script.addEventListener("error",fail,{once:true});document.head.append(script);
+    }).catch(e=>{ytLoad=null;throw e;});
+  }
+  return ytLoad;
+}
+function endVideo(){
+  const old=youtube;youtube=null;ytKey=null;hasVideoPlayed=false;
+  try {old?.destroy();}catch{}
+  ytMount?.replaceChildren();
+}
+function syncVideo(force=false){
+  if(!youtube||!joined||!isActive()||localError||pending)return;
+  if(document.hidden){youtube.pauseVideo?.();return;}
+  const wanted=position(state,clock());
+  const duration=youtube.getDuration?.()||0;
+  const target=duration?Math.min(wanted,Math.max(0,duration-.1)):wanted;
+  if(ytKey!==state.token){
+    ytKey=state.token;
+    const options={videoId:state.video,startSeconds:target};
+    if(state.mode==="playing")youtube.loadVideoById(options);
+    else youtube.cueVideoById(options);
+    lastSeek=Date.now();return;
+  }
+  if(force){
+    if(Math.abs((youtube.getCurrentTime?.()||0)-target)>1){youtube.seekTo(target,true);lastSeek=Date.now();}
+    if(state.mode==="playing")youtube.playVideo();
+    else youtube.pauseVideo();
+  } else if(state.mode==="playing"&&youtube.getPlayerState?.()===1&&Date.now()-lastSeek>5500
+    &&Math.abs((youtube.getCurrentTime?.()||0)-target)>3.5){youtube.seekTo(target,true);lastSeek=Date.now();}
+}
+function finishVideo(){
+  if(!isGM()||state.controller!==game.user.id||state.mode!=="playing")return;
+  const token=state.token;
+  queue(async()=>{
+    const cur=game.settings.get(M,"session");
+    if(cur?.token!==token||cur.mode!=="playing")return;
+    const next=nextPlayable(game.settings.get(M,"library"),cur.tabId,cur.trackId);
+    if(next)await playInternal(cur.tabId,next.id);
+    else await sendState({mode:"stopped",token:newId()});
+  }).catch(notify);
+}
+async function startYouTube(g){
+  pending=true;updateLabels();scheduleDock();
+  const live=()=>generation===g&&joined&&isVideo();
+  try{
+    const Y=await getYouTube();if(!live())return;
+    const mount=node("div");ytMount.replaceChildren(mount);
+    youtube=new Y.Player(mount,{width:200,height:200,videoId:state.video,playerVars:{autoplay:0,controls:1,playsinline:1,origin:location.origin},events:{
+      onReady(e){
+        if(!live())return;
+        youtube=e.target;pending=false;
+        const iframe=e.target.getIframe?.();
+        if(iframe){
+          iframe.title="Видео YouTube";
+          if(!/(^|; *)autoplay(?=[: ;]|$)/i.test(iframe.allow||""))iframe.allow=[iframe.allow,"autoplay"].filter(Boolean).join("; ");
+        }
+        youtube.setVolume(volume);syncVideo();updateLabels();
+      },
+      onAutoplayBlocked(){if(live()&&!document.hidden&&state.mode==="playing"){blocked=true;updateLabels();}},
+      onStateChange(e){
+        if(!live())return;
+        if(e.data===1){
+          blocked=false;hasVideoPlayed=true;
+          if(state.mode==="paused"||document.hidden)e.target.pauseVideo();
+        }
+        if(e.data===0&&hasVideoPlayed)finishVideo();
+        updateLabels();
+      },
+      onError(e){if(live()){pending=false;localError=youtubeError(e.data);endVideo();updateLabels();}},
+    }});
+    setTimeout(()=>{if(live()&&pending){endPlayer();localError="YouTube не ответил. Нажми «Повторить подключение».";updateLabels();}},16000);
+  }catch(e){if(live()){endPlayer();localError=e.message;updateLabels();}}
+}
 function endPlayer() {
   generation++;playAttempt++;pending=false;blocked=false;
+  endVideo();
   const old=player;player=null;
   if(old){old.pause();old.removeAttribute("src");old.load();}
 }
 function selfCode(){
   return listenerCode({optedOut,joined,active:isActive(),error:!!localError,
-    paused:state?.mode==="paused",blocked,playing:!!player&&!player.paused&&player.readyState>=3,volume});
+    paused:state?.mode==="paused",hidden:isVideo()&&document.hidden,blocked,localPaused:isVideo()&&hasVideoPlayed&&youtube?.getPlayerState?.()===2&&!document.hidden,playing:isPlaying(),volume});
 }
 function stamp(){return isActive()?String(state.token||"")+":"+String(state.refresh||""):"idle";}
 function sendReport(force=false){
@@ -92,15 +204,16 @@ function listenPacket(p){
 function earlyGesture(e){
   if(e.isTrusted===false||e.target?.closest?.('.soundtrack-tabs,[data-control="soundtrack-tabs"]'))return;
   didInteract=true;
-  if(optedOut||!joined||!blocked||localError)return;
+  if(isVideo()||optedOut||!joined||!blocked||localError)return;
   blocked=false;sync(true);updateLabels();
 }
 function updateLabels(){
   if(!root)return;
   trackLabel.textContent=isActive()?state.title||"Аудиотрек":"Сейчас ничего не играет";
+  if(ytDock)ytDock.hidden=!isVideo()||!joined||!isActive()||!!localError;
   joinBtn.classList.toggle("st-needs-listen",!optedOut&&(!joined||blocked||!!localError));
   joinBtn.textContent=!joined?"Слушать":localError?"Повторить подключение":blocked?"Разрешить звук":"Отключить у себя";
-  status.textContent=localError||(!joined?"Нажми «Слушать», чтобы включить музыку.":!isActive()?"Подключено. Ждём трек.":blocked?"Браузер ждёт клика. Нажми «Разрешить звук».":state.mode==="paused"?"Мастер поставил паузу.":player?.readyState>=3&&!player.paused?"Играет":"Загружается аудио…");
+  status.textContent=localError||(!joined?"Нажми «Слушать», чтобы включить музыку.":!isActive()?"Подключено. Ждём трек.":blocked?"Браузер ждёт клика. Нажми «Разрешить звук».":state.mode==="paused"?"Мастер поставил паузу.":isPlaying()?"Играет":isVideo()&&hasVideoPlayed&&youtube?.getPlayerState?.()===2?"Пауза в плеере YouTube. Нажми ▶ в окне видео.":isVideo()?"Подключается YouTube… Если видео на паузе, нажми ▶ в его окне.":"Загружается аудио…");
   refreshMusicButton();
   sendReport();
   if(isGM() && admin && !admin.hidden){updateTransport();renderRoster();}
@@ -110,6 +223,7 @@ function startLocal() {
   if(!isActive()){updateLabels();return;}
   endPlayer();
   const g=generation;
+  if(isVideo()){startYouTube(g);return;}
   const audio=player=new Audio();
   audio.preload="auto";audio.volume=volume/100;
   const live=()=>g===generation&&audio===player;
@@ -126,7 +240,7 @@ function startLocal() {
     queue(async()=>{
       const cur=game.settings.get(M,"session");
       if(cur?.token!==finished||cur.mode!=="playing")return;
-      const next=nextAudio(game.settings.get(M,"library"),cur.tabId,cur.trackId);
+      const next=nextPlayable(game.settings.get(M,"library"),cur.tabId,cur.trackId);
       if(next)await playInternal(cur.tabId,next.id);
       else await sendState({mode:"stopped",token:newId()});
     }).catch(notify);
@@ -136,24 +250,24 @@ function startLocal() {
   sync(true);updateLabels();
 }
 function handleJoin(){
-  if(blocked&&player&&!localError){blocked=false;sync(true);updateLabels();return;}
+  if(blocked&&(player||youtube)&&!localError){blocked=false;sync(true);updateLabels();return;}
   if(joined&&!localError){joined=false;optedOut=true;endPlayer();updateLabels();return;}
   didInteract=true;optedOut=false;startLocal();
 }
 function receive(s) {
   const old=state; state=s||{};
   if(!isActive()){endPlayer();localError="";updateLabels();return;}
-  const changed=old?.token!==state.token||old?.audio!==state.audio;
+  const changed=old?.token!==state.token||old?.audio!==state.audio||old?.video!==state.video;
   const reset=!!state.refresh&&state.refresh!==old?.refresh;
   if(changed||reset){endPlayer();localError="";}
-  if(!optedOut&&(joined||(didInteract&&!isGM()))&&!player&&!localError)startLocal();
+  if(!optedOut&&(joined||(didInteract&&!isGM()&&!isVideo()))&&!player&&!youtube&&!pending&&!localError)startLocal();
   else if(old?.mode!==state.mode)sync(true);
   updateLabels();
 }
-function nextAudio(list,tabId,trackId){
+function nextPlayable(list,tabId,trackId){
   const tracks=list.find(t=>t.id===tabId)?.tracks||[];
   const idx=tracks.findIndex(t=>t.id===trackId);
-  return idx<0?null:tracks.slice(idx+1).find(playable)||null;
+  return idx<0?null:tracks.slice(idx+1).find(t=>trackSources(t).length)||null;
 }
 function queue(job) {
   if(!isGM())return Promise.resolve();
@@ -167,23 +281,26 @@ function changeLibrary(fn){
   });
 }
 async function sendState(s){await game.settings.set(M,"session",s);if(state?.token!==s.token||state?.mode!==s.mode||state?.refresh!==s.refresh)receive(s);}
-async function playInternal(tabId,trackId){
+async function playInternal(tabId,trackId,kind){
   const cur=game.settings.get(M,"library");
   const t=cur.find(x=>x.id===tabId)?.tracks.find(x=>x.id===trackId);
-  if(!playable(t))return;
-  await sendState({mode:"playing",audio:t.audio,title:t.title,tabId,trackId,controller:game.user.id,base:Number(t.start)||0,at:clock(),token:newId()});
+  const sources=trackSources(t);
+  const source=sources.find(x=>x.kind===(kind||sources[0]?.kind));
+  if(!source)return;
+  const {kind:type,...value}=source;
+  await sendState({mode:"playing",...value,title:t.title,tabId,trackId,controller:game.user.id,base:type==="youtube" ? Number(t.start)||0 : 0,at:clock(),token:newId()});
   if(!joined)startLocal();
 }
 function pauseOrResume(){
   return queue(async()=>{
-    const s=game.settings.get(M,"session"); if(!playable(s))return;
+    const s=game.settings.get(M,"session"); if(!trackSources(s).length)return;
     await sendState({...s,mode:s.mode==="playing"?"paused":"playing",base:position(s,clock()),at:clock()});
   });
 }
 function nextTrack(){
   return queue(async()=>{
     const s=game.settings.get(M,"session");
-    const t=nextAudio(game.settings.get(M,"library"),s.tabId,s.trackId);
+    const t=nextPlayable(game.settings.get(M,"library"),s.tabId,s.trackId);
     if(t)await playInternal(s.tabId,t.id);
     else ui.notifications?.info("В этой вкладке больше нет треков.");
   });
@@ -202,7 +319,7 @@ function resetListeners(){
 function updateTransport(){
   const p=admin.querySelector("[data-pause]"), n=admin.querySelector("[data-next]"), s=admin.querySelector("[data-stop]");
   if(p){p.textContent=state?.mode==="paused"?"Продолжить всем":"Пауза всем";p.disabled=!isActive();}
-  if(n)n.disabled=!isActive()||!nextAudio(library,state.tabId,state.trackId);
+  if(n)n.disabled=!isActive()||!nextPlayable(library,state.tabId,state.trackId);
   if(s)s.disabled=!isActive();
   for(const row of admin.querySelectorAll("[data-track]"))row.classList.toggle("st-active",isActive()&&row.dataset.track===state.trackId);
 }
@@ -258,7 +375,7 @@ function renderAdmin(){
       const messages={
         empty:"Поле «Ссылка на ролик YouTube» пустое. Вставь туда адрес, не в поле названия.",
         playlist:"В ссылке только плейлист. Открой нужный ролик и скопируй его адрес через «Поделиться».",
-        host:"Нужен аудиофайл (например, MP3 или OGG) или ссылка на YouTube для закладки.",
+        host:"Нужен аудиофайл (например, MP3 или OGG) или ссылка на ролик YouTube.",
         video:"В ссылке YouTube не найден ролик. Открой само видео и скопируй его адрес через «Поделиться».",
         format:"Не удалось разобрать адрес. Вставь одну ссылку на ролик."
       };
@@ -270,13 +387,12 @@ function renderAdmin(){
   const list=node("ol",null,"st-list");
   for(const [index,t] of selected.tracks.entries()){
     const item=node("li");item.dataset.track=t.id;
-    if(playable(t))item.append(button("▶",()=>queue(()=>playInternal(selected.id,t.id)),"Включить всем: "+t.title));
-    else if(validVideo(t.video)){
-      const bookmark=node("a","YouTube ↗");bookmark.href="https://www.youtube.com/watch?v="+t.video;
-      bookmark.target="_blank";bookmark.rel="noopener noreferrer";bookmark.title="Закладка: не проигрывается в Foundry";
-      item.append(bookmark,button("Привязать аудио",()=>pickAudio(path=>{
+    if(playable(t))item.append(button("▶ Аудио",()=>queue(()=>playInternal(selected.id,t.id,"audio")),"Включить аудио всем: "+t.title));
+    if(validVideo(t.video)){
+      item.append(button("▶ YouTube",()=>queue(()=>playInternal(selected.id,t.id,"youtube")),"Включить YouTube всем: "+t.title));
+      if(!playable(t))item.append(button("Привязать аудио",()=>pickAudio(path=>{
         const audio=inspectAudio(path);if(!audio){notify(new Error("Выбери поддерживаемый аудиофайл."));return;}
-        changeLibrary(l=>{const track=l.find(x=>x.id===selected.id)?.tracks.find(x=>x.id===t.id);if(!track)return false;track.audio=audio;track.start=0;}).catch(notify);
+        changeLibrary(l=>{const track=l.find(x=>x.id===selected.id)?.tracks.find(x=>x.id===t.id);if(!track)return false;track.audio=audio;}).catch(notify);
       })));
     }
     item.append(node("span",t.title));
@@ -287,7 +403,7 @@ function renderAdmin(){
     item.append(button("✕",()=>changeLibrary(l=>{const target=l.find(x=>x.id===selected.id);if(!target)return false;target.tracks=target.tracks.filter(x=>x.id!==t.id);}),"Убрать из плейлиста: "+t.title));
     list.append(item);
   }
-  body.append(rename,form,node("p","Аудиофайлы играют в Foundry. Ссылки на YouTube сохраняются как закладки.","st-muted"),selected.tracks.length?list:node("p","Вкладка пока пуста.","st-muted"));
+  body.append(rename,form,node("p","Аудиофайлы играют без видео. YouTube открывает компактное видео у края карты.","st-muted"),selected.tracks.length?list:node("p","Вкладка пока пуста.","st-muted"));
   updateTransport();
 }
 function setPanel(open){
@@ -389,7 +505,7 @@ function createUI(){
   const volLabel=node("label","Моя громкость");
   slider=node("input");slider.type="range";slider.min="0";slider.max="100";slider.value=volume; slider.id="soundtrack-tabs-volume";volLabel.htmlFor=slider.id;
   sliderOut=node("output",volume+"%");
-  slider.addEventListener("input",()=>{volume=clampVolume(slider.value);sliderOut.textContent=volume+"%";if(player)player.volume=volume/100;updateLabels();});
+  slider.addEventListener("input",()=>{volume=clampVolume(slider.value);sliderOut.textContent=volume+"%";if(player)player.volume=volume/100;youtube?.setVolume?.(volume);updateLabels();});
   slider.addEventListener("change",()=>{game.settings.set(M,"myVolume",volume).catch(notify);});
   line.append(volLabel,slider,sliderOut);body.append(line);
   if(isGM())body.append(button("Плейлисты",()=>{showAdmin=!showAdmin;admin.hidden=!showAdmin||!panelOpen;if(showAdmin){renderAdmin();restorePanel(admin,"playlist");admin.style.zIndex=String(++frontPanel);}}));
@@ -399,14 +515,16 @@ function createUI(){
   const song=node("div",null,"st-song");song.append(trackLabel,joinBtn,status);
   body.append(song);
   admin=node("section",null,"st-admin");admin.hidden=true;admin.setAttribute("aria-label","Плейлисты мастера");
-  root.append(badge,admin,controls);
+  ytDock=node("aside",null,"st-youtube-dock");ytDock.hidden=true;ytDock.setAttribute("aria-label","Видео YouTube");
+  ytMount=node("div",null,"st-youtube-mount");ytDock.append(ytMount);
+  root.append(badge,admin,controls,ytDock);
   document.body.append(root);updateLabels();
 }
 Hooks.once("init",()=>{
   game.settings.register(M,"library",{scope:"world",config:false,type:Array,default:DEFAULT_TABS,onChange(v){library=v;renderAdmin();}});
   game.settings.register(M,"session",{scope:"world",config:false,type:Object,default:{mode:"stopped"},onChange:receive});
   game.settings.register(M,"panelLayout",{scope:"client",config:false,type:Object,default:{}});
-  game.settings.register(M,"myVolume",{scope:"client",config:false,type:Number,default:35,onChange(n){volume=clampVolume(n);if(slider){slider.value=volume;sliderOut.textContent=volume+"%";}if(player)player.volume=volume/100;}});
+  game.settings.register(M,"myVolume",{scope:"client",config:false,type:Number,default:35,onChange(n){volume=clampVolume(n);if(slider){slider.value=volume;sliderOut.textContent=volume+"%";}if(player)player.volume=volume/100;youtube?.setVolume?.(volume);}});
 });
 Hooks.once("ready",()=>{
   library=game.settings.get(M,"library");state=game.settings.get(M,"session");volume=clampVolume(game.settings.get(M,"myVolume"));
@@ -427,7 +545,9 @@ Hooks.once("ready",()=>{
   document.addEventListener("pointerdown",earlyGesture,true);
   document.addEventListener("keydown",earlyGesture,true);
   interval= setInterval(()=>sync(),4500);
-  document.addEventListener("visibilitychange",()=>{if(!document.hidden){sync();updateLabels();}});
-  window.addEventListener("resize",()=>{restorePanel(controls,"controls");restorePanel(admin,"playlist");});
+  document.addEventListener("visibilitychange",()=>{if(isVideo()&&joined){sync(true);scheduleDock();}else if(!document.hidden)sync();updateLabels();});
+  window.addEventListener("resize",()=>{restorePanel(controls,"controls");restorePanel(admin,"playlist");scheduleDock();});
+  Hooks.on?.("canvasPan",scheduleDock);
+  Hooks.on?.("canvasReady",scheduleDock);
   window.addEventListener("pagehide",e=>{if(!e.persisted){clearInterval(interval);clearInterval(statusesTimer);endPlayer();}},{once:true});
 });

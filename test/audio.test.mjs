@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {inspectAudio,fitPanel,reconnectState} from "../scripts/core.mjs";
+import {inspectAudio,fitPanel,reconnectState,videoDock,trackSources} from "../scripts/core.mjs";
 test("audio sources accept Foundry paths and direct audio only",()=>{
   assert.equal(inspectAudio("sounds/river.ogg"),"sounds/river.ogg");
   assert.equal(inspectAudio("https://cdn.example.test/river.mp3?sig=foo"),"https://cdn.example.test/river.mp3?sig=foo");
@@ -13,4 +13,16 @@ test("both panels stay inside the screen and recover after narrowing the viewpor
 test("reconnect preserves a native track and resumes from current shared position",()=>{
   const s={audio:"music/a.ogg",mode:"playing",base:2,at:1000,token:"one"};
   assert.deepEqual(reconnectState(s,7000,"new"),{...s,base:8,at:7000,refresh:"new"});
+});
+
+test("YouTube uses a visible margin when it fits and the corner otherwise",()=>{
+  assert.deepEqual(videoDock({left:0,top:0,right:590,bottom:650},1000,750),{x:598,y:478});
+  assert.deepEqual(videoDock({left:300,top:0,right:980,bottom:748},1000,750),{x:92,y:478});
+  assert.deepEqual(videoDock({left:-200,top:-200,right:1300,bottom:1000},1000,750,700),{x:492,y:478});
+  assert.deepEqual(videoDock({left:0,top:0,right:1000,bottom:300},1000,750),{x:792,y:308});
+});
+test("A track can keep both sources without making YouTube the default",()=>{
+  assert.deepEqual(trackSources({audio:"sounds/rain.ogg",video:"3gR-OWDBQDQ"}),[
+    {kind:"audio",audio:"sounds/rain.ogg"},{kind:"youtube",video:"3gR-OWDBQDQ"}
+  ]);
 });

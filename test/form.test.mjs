@@ -73,8 +73,10 @@ test("GM add form saves browser and rich clipboard URLs but rejects a playlist b
   assert.equal(values.get("library")[0].tracks.length,2);
   await submit("sounds/river night.ogg");
   assert.equal(values.get("library")[0].tracks[2].audio,"sounds/river night.ogg");
-  const play=document.body.all(e=>e.tagName==="button"&&e.textContent==="▶");
-  assert.equal(play.length,1,"YouTube entries are bookmarks, not embedded players");
+  const play=document.body.all(e=>e.tagName==="button"&&e.textContent==="▶ Аудио");
+  assert.equal(play.length,1,"Only MP3/OGG gets the audio-only action");
+  const videos=document.body.all(e=>e.tagName==="button"&&e.textContent==="▶ YouTube");
+  assert.equal(videos.length,2,"Saved YouTube links get their own play action");
   const played=[];
   globalThis.foundry.utils.getRoute=s=>"/"+s;
   globalThis.Audio=class {
@@ -94,5 +96,40 @@ test("GM add form saves browser and rich clipboard URLs but rejects a playlist b
   controls["soundtrack-tabs"].onChange(null,true);assert.equal(dock.hidden,true);
   assert.equal(played[0].paused,false,"closing the panel does not stop audio");
   assert.equal(document.body.all(e=>["iframe","video"].includes(e.tagName)).length,0);
+
+  const ytDock=document.body.all(e=>e.className==="st-youtube-dock")[0];
+  assert.equal(ytDock.hidden,true,"The video dock is not shown for native audio");
+  const yt=[];
+  globalThis.location={origin:"https://table.example"};
+  globalThis.YT={Player:class {
+    constructor(mount,options){this.options=options;this.current=0;this.iframe={};yt.push(this);}
+    getIframe(){return this.iframe;}
+    getPlayerState(){return this.current;}
+    setVolume(n){this.volume=n;}
+    loadVideoById(v){this.loaded=v;this.current=1;}
+    pauseVideo(){this.current=2;}
+    destroy(){this.destroyed=true;}
+  }};
+  globalThis.canvas={dimensions:{rect:{x:0,y:0,width:590,height:650}},stage:{worldTransform:{apply:p=>p}}};
+  const realTimeout=globalThis.setTimeout;
+  globalThis.setTimeout=(...args)=>{const timer=realTimeout(...args);timer.unref();return timer;};
+  try{videos[0].fire("click");await new Promise(setImmediate);}
+  finally{globalThis.setTimeout=realTimeout;}
+  assert.equal(played[0].paused,true,"Switching sources stops previous audio");
+  assert.equal(ytDock.hidden,false);
+  assert.equal(yt[0].options.width,200);
+  assert.equal(yt[0].options.height,200);
+  assert.equal(ytDock.style.left,"598px");
+  assert.equal(values.get("session").video,id);
+  yt[0].options.events.onReady({target:yt[0]});
+  assert.equal(yt[0].loaded.videoId,id);
+  assert.ok(yt[0].loaded.startSeconds>=22);
+  assert.equal(yt[0].volume,72);
+  controls["soundtrack-tabs"].onChange(null,true);
+  controls["soundtrack-tabs"].onChange(null,true);
+  assert.equal(ytDock.hidden,false,"Playing YouTube remains visible when other panels collapse");
+  await game.settings.set("soundtrack-tabs","session",{mode:"stopped"});
+  assert.equal(ytDock.hidden,true);
+  assert.equal(yt[0].destroyed,true);
 
 });
