@@ -1,16 +1,16 @@
-import {MODULE as M,DEFAULT_TABS,inspectVideo,pasteVideo,position,nextInTab,clampVolume,youtubeError,validVideo,STATUS_LABELS,listenerCode,reconnectState} from "./core.mjs";
+import {MODULE as M,DEFAULT_TABS,inspectVideo,pasteVideo,position,clampVolume,validVideo,inspectAudio,playable,fitPanel,STATUS_LABELS,listenerCode,reconnectState} from "./core.mjs";
 
-let apiPromise, apiScript, library, state, volume, tab, root, player, ytReady=false, generation=0, pending=false;
-let joined=false, blocked=false, hasPlayed=false, previous="", lastSeek=0, interval, serial=Promise.resolve(), localError="";
-let optedOut=false, didInteract=false, lastGesture=0, statusKey="", statusesTimer, playProbe=0;
+let library, state, volume, tab, root, player, interval, serial=Promise.resolve(), localError="";
+let joined=false, blocked=false, pending=false, lastSeek=0, generation=0, playAttempt=0;
+let optedOut=false, didInteract=false, statusKey="", statusesTimer;
 const listeners=new Map();
 const CHANNEL="module."+M;
 let roster, badge, panelOpen=false;
-let controls, admin, showAdmin=false, videoPanel, frame, joinBtn, trackLabel, status, slider, sliderOut, external;
+let controls, admin, showAdmin=false, joinBtn, trackLabel, status, slider, sliderOut;
 const newId=()=>foundry.utils.randomID(12);
 const clock=()=>Number.isFinite(game.time?.serverTime) ? game.time.serverTime : Date.now();
 const isGM=()=>!!game.user?.isGM;
-const isActive=()=>validVideo(state?.video) && ["playing","paused"].includes(state?.mode);
+const isActive=()=>playable(state) && ["playing","paused"].includes(state?.mode);
 const notify=(e)=>ui.notifications?.error("Саундтрек: "+(e.message||e));
 const clone=(o)=>foundry.utils.deepClone(o);
 function node(tag, name, cls) { const n=document.createElement(tag); if (name) n.textContent=name; if(cls)n.className=cls; return n; }
@@ -26,54 +26,35 @@ function directly(text, cb, title) {
 }
 function textInput(label, placeholder) { const t=node("input"); t.type="text"; t.placeholder=placeholder||""; t.setAttribute("aria-label",label); return t; }
 function validTitle(v) { return String(v ?? "").trim().slice(0,100); }
-function getApi() {
-  if (globalThis.YT?.Player) return Promise.resolve(globalThis.YT);
-  if (!apiPromise) {
-    apiPromise=new Promise((resolve,reject)=>{
-      const s=apiScript=document.createElement("script"); s.src="https://www.youtube.com/iframe_api"; s.async=true;
-      const watch=setInterval(()=>{if(globalThis.YT?.Player){clearInterval(watch);clearTimeout(timeout);resolve(globalThis.YT)}},100);
-      const fail=()=>{clearInterval(watch);clearTimeout(timeout);s.remove();if(apiScript===s)apiScript=null;reject(new Error("Не удалось загрузить YouTube. Проверьте доступ к нему в браузере."))};
-      const timeout=setTimeout(fail,12000); s.addEventListener("error",fail,{once:true}); document.head.append(s);
-    }).catch(e=>{apiPromise=null;throw e;});
-  }
-  return apiPromise;
-}
 function sync(force=false) {
-  if (!ytReady||!joined||!isActive()||document.hidden||localError) return;
-  const target=position(state,clock());
-  const duration=Number(player.getDuration?.())||0;
-  const limit=duration?Math.min(target,Math.max(0,duration-.35)):target;
-  const key=state.token;
-  if(previous!==key) {
-    previous=key;hasPlayed=false;blocked=false;lastSeek=Date.now();
-    const params={videoId:state.video,startSeconds:limit};
-    if(state.mode==="playing") player.loadVideoById(params);
-    else player.cueVideoById(params);
-    player.setVolume(volume);
-    return;
+  if(!player||!joined||!isActive()||localError) return;
+  if(player.readyState>=1 && (force || (state.mode==="playing" && !player.paused && Date.now()-lastSeek>5500))){
+    const target=position(state,clock());
+    const limit=Number.isFinite(player.duration)?Math.min(target,Math.max(0,player.duration-.1)):target;
+    if(Math.abs(player.currentTime-limit)>(force ? .25 : 3.5)){
+      try{player.currentTime=limit;lastSeek=Date.now();}catch{}
+    }
   }
-  if(force) {
-    if(Math.abs((player.getCurrentTime?.()||0)-limit)>0.8) player.seekTo(limit,true);
-    if(state.mode==="playing") player.playVideo();
-    else player.pauseVideo();
-    lastSeek=Date.now();
-    return;
-  }
-  if (state.mode==="paused") return;
-  if(!hasPlayed||blocked||player.getPlayerState?.()!==1) return;
-  if(Date.now()-lastSeek>5500 && Math.abs((player.getCurrentTime?.()||0)-limit)>3.5) {
-    player.seekTo(limit,true);lastSeek=Date.now();
+  if(state.mode==="paused"){
+    playAttempt++;pending=false;blocked=false;player.pause();
+  } else if(force && player.paused && !pending && !blocked) {
+    const current=player,attempt=++playAttempt;
+    pending=true;
+    current.play().catch(e=>{
+      if(player!==current || attempt!==playAttempt || state.mode!=="playing")return;
+      if(e.name==="NotAllowedError")blocked=true;
+      else if(e.name!=="AbortError")localError="Не удалось проиграть аудио. Проверь файл и доступ.";
+    }).finally(()=>{if(player===current&&attempt===playAttempt){pending=false;updateLabels();}});
   }
 }
 function endPlayer() {
-  generation++;pending=false;ytReady=false;hasPlayed=false;previous="";blocked=false;
-  try { player?.destroy(); } catch {}
-  player=null;
-  frame?.replaceChildren();
+  generation++;playAttempt++;pending=false;blocked=false;
+  const old=player;player=null;
+  if(old){old.pause();old.removeAttribute("src");old.load();}
 }
 function selfCode(){
-  return listenerCode({optedOut,joined,active:isActive(),error:!!localError,hidden:document.hidden,
-    paused:state?.mode==="paused",blocked,localPaused:ytReady&&hasPlayed&&player.getPlayerState?.()===2,playing:ytReady&&player.getPlayerState?.()===1,volume});
+  return listenerCode({optedOut,joined,active:isActive(),error:!!localError,
+    paused:state?.mode==="paused",blocked,playing:!!player&&!player.paused&&player.readyState>=3,volume});
 }
 function stamp(){return isActive()?String(state.token||"")+":"+String(state.refresh||""):"idle";}
 function sendReport(force=false){
@@ -108,106 +89,71 @@ function listenPacket(p){
   const u=game.users?.get?.(p.id);if(!u||u.isGM)return;
   listeners.set(u.id,{code:p.code,track:p.track,seen:Date.now()});renderRoster();
 }
-function watchAutoplay(){
-  const n=++playProbe,g=generation;
-  setTimeout(()=>{
-    if(n===playProbe&&g===generation&&joined&&ytReady&&!document.hidden&&!localError&&state?.mode==="playing"&&[0,-1,5,undefined].includes(player.getPlayerState?.())){
-      blocked=true;updateLabels();
-    }
-  },2800);
-}
 function earlyGesture(e){
   if(e.isTrusted===false||e.target?.closest?.('.soundtrack-tabs,[data-control="soundtrack-tabs"]'))return;
   didInteract=true;
-  if(optedOut||!isActive()||document.hidden||Date.now()-lastGesture<650)return;
-  lastGesture=Date.now();
-  if(!joined)startLocal();
-  else if(blocked&&ytReady&&!localError){blocked=false;sync(true);watchAutoplay();updateLabels();}
+  if(optedOut||!joined||!blocked||localError)return;
+  blocked=false;sync(true);updateLabels();
 }
 function updateLabels(){
   if(!root)return;
-  trackLabel.textContent=isActive()?state.title||"Трек YouTube":"Сейчас ничего не играет";
-  external.hidden=!isActive();
-  if(isActive())external.href="https://www.youtube.com/watch?v="+state.video;
-  joinBtn.hidden=false;
+  trackLabel.textContent=isActive()?state.title||"Аудиотрек":"Сейчас ничего не играет";
   joinBtn.classList.toggle("st-needs-listen",!optedOut&&(!joined||blocked||!!localError));
-  joinBtn.textContent=!joined?"Слушать":localError?"Повторить подключение":blocked?"Включить воспроизведение":pending?"Подключение…":"Отключить у себя";
-  joinBtn.disabled=pending;
-  videoPanel.hidden=!joined||!isActive();
-  const localState=ytReady ? player?.getPlayerState?.() : null;
-  const localStatus=!document.hidden && state?.mode==="playing" && joined && !blocked?
-    localState===3?"YouTube загружает звук…":localState===2&&hasPlayed?"Пауза у тебя. Нажми ▶ в плеере YouTube.":"":"";
-  status.textContent=localError || localStatus || (!isActive()?(isGM()?"Открой «Плейлисты», чтобы выбрать трек.":!joined?"Нажми «Слушать», чтобы подключить музыку.":"Подключено. Жду трек от мастера."):!joined?"Нажми «Слушать», чтобы открыть плеер YouTube.":blocked?"Браузер ждёт нажатия. Можно нажать ▶ прямо в плеере.":state.mode==="paused"?"Мастер поставил паузу.":hasPlayed?"Подключено к общему треку.":"Подключаюсь к общему треку…");
+  joinBtn.textContent=!joined?"Слушать":localError?"Повторить подключение":blocked?"Разрешить звук":"Отключить у себя";
+  status.textContent=localError||(!joined?"Нажми «Слушать», чтобы включить музыку.":!isActive()?"Подключено. Ждём трек.":blocked?"Браузер ждёт клика. Нажми «Разрешить звук».":state.mode==="paused"?"Мастер поставил паузу.":player?.readyState>=3&&!player.paused?"Играет":"Загружается аудио…");
   refreshMusicButton();
   sendReport();
   if(isGM() && admin && !admin.hidden){updateTransport();renderRoster();}
 }
-async function startLocal() {
-  if(pending)return;
+function startLocal() {
   joined=true;optedOut=false;localError="";
-  if(!isActive()||document.hidden){updateLabels();return;}
-  pending=true;
-  const g=++generation;
-  updateLabels();
-  try{
-    const Y=await getApi(); if(g!==generation||!joined||!isActive())return;
-    if(frame.getBoundingClientRect().width<200||frame.getBoundingClientRect().height<200){throw new Error("Плеер должен быть видим. Увеличьте окно Foundry.")}
-    const mount=node("div"); frame.replaceChildren(mount);
-    player=new Y.Player(mount,{width:"100%",height:"200",videoId:state.video,playerVars:{autoplay:0,controls:1,playsinline:1,origin:location.origin},events:{
-      onReady(e){
-        if(g!==generation)return;
-        pending=false;ytReady=true;e.target.setVolume(volume);
-        const iframe=e.target.getIframe?.();
-        if(iframe&&!/(^|;\s*)autoplay(?=[: ;]|$)/i.test(iframe.allow||"")) iframe.allow=[iframe.allow,"autoplay"].filter(Boolean).join("; ");
-        sync();watchAutoplay();updateLabels();
-      },
-      onAutoplayBlocked(){if(g!==generation||state.mode!=="playing")return;blocked=true;updateLabels();},
-      onStateChange(e){
-        if(g!==generation)return;
-        if(e.data===1){
-          blocked=false;const first=!hasPlayed;hasPlayed=true;
-          if(state.mode==="paused"||document.hidden){e.target.pauseVideo();updateLabels();return;}
-          if(first && Math.abs((e.target.getCurrentTime?.()||0)-position(state,clock()))>4){
-            e.target.seekTo(position(state,clock()),true);lastSeek=Date.now();
-          }
-          updateLabels();
-        }
-        if(e.data===2||e.data===3||e.data===5){updateLabels();}
-        if(e.data===0&&isGM()&&state.controller===game.user.id&&state.mode==="playing"){
-          const finished=state.token;
-          queue(async()=>{
-            const cur=game.settings.get(M,"session");
-            if(cur?.token!==finished||cur.mode!=="playing")return;
-            const next=nextInTab(game.settings.get(M,"library"),cur.tabId,cur.trackId);
-            if(next)await playInternal(cur.tabId,next.id);
-            else await sendState({mode:"stopped",token:newId()});
-          }).catch(notify);
-        }
-      },
-      onError(e){if(g!==generation)return;pending=false;localError=youtubeError(e.data);updateLabels();}
-    }});
-    setTimeout(()=>{if(g===generation&&pending){endPlayer();localError="YouTube не ответил. Нажми «Повторить подключение».";updateLabels();}},16000);
-  }catch(e){if(g===generation){endPlayer();localError=e.message;updateLabels();}}
+  if(!isActive()){updateLabels();return;}
+  endPlayer();
+  const g=generation;
+  const audio=player=new Audio();
+  audio.preload="auto";audio.volume=volume/100;
+  const live=()=>g===generation&&audio===player;
+  audio.addEventListener("loadedmetadata",()=>{if(live())sync(true);});
+  for(const name of ["playing","pause","waiting","canplay"])audio.addEventListener(name,()=>{if(live())updateLabels();});
+  audio.addEventListener("error",()=>{
+    if(!live())return;
+    localError="Аудиофайл не загрузился. Проверь, что он доступен игрокам.";
+    updateLabels();
+  });
+  audio.addEventListener("ended",()=>{
+    if(!live()||!isGM()||state.controller!==game.user.id||state.mode!=="playing")return;
+    const finished=state.token;
+    queue(async()=>{
+      const cur=game.settings.get(M,"session");
+      if(cur?.token!==finished||cur.mode!=="playing")return;
+      const next=nextAudio(game.settings.get(M,"library"),cur.tabId,cur.trackId);
+      if(next)await playInternal(cur.tabId,next.id);
+      else await sendState({mode:"stopped",token:newId()});
+    }).catch(notify);
+  });
+  const absolute=/^https?:/i.test(state.audio);
+  audio.src=absolute?state.audio:foundry.utils.getRoute(state.audio.replace(/^[/]+/,""));
+  sync(true);updateLabels();
 }
 function handleJoin(){
-  if(blocked&&ytReady&&!localError){
-    blocked=false;sync(true);watchAutoplay();updateLabels();return;
-  }
+  if(blocked&&player&&!localError){blocked=false;sync(true);updateLabels();return;}
   if(joined&&!localError){joined=false;optedOut=true;endPlayer();updateLabels();return;}
-  if(localError)endPlayer();
   didInteract=true;optedOut=false;startLocal();
 }
 function receive(s) {
   const old=state; state=s||{};
-  if(!isActive()){if(player||pending)endPlayer();localError="";updateLabels();return;}
-  if(state.mode==="paused")blocked=false;
-  const changed=old?.token!==state.token;
+  if(!isActive()){endPlayer();localError="";updateLabels();return;}
+  const changed=old?.token!==state.token||old?.audio!==state.audio;
   const reset=!!state.refresh&&state.refresh!==old?.refresh;
-  if(reset||(changed&&localError)){endPlayer();localError="";}
-  if(!optedOut&&!document.hidden&&(joined||(didInteract&&!isGM()))&&!player&&!pending)startLocal();
-  else if(changed){sync();watchAutoplay();}
-  else if(old?.mode!==state.mode){sync(true);watchAutoplay();}
+  if(changed||reset){endPlayer();localError="";}
+  if(!optedOut&&(joined||(didInteract&&!isGM()))&&!player&&!localError)startLocal();
+  else if(old?.mode!==state.mode)sync(true);
   updateLabels();
+}
+function nextAudio(list,tabId,trackId){
+  const tracks=list.find(t=>t.id===tabId)?.tracks||[];
+  const idx=tracks.findIndex(t=>t.id===trackId);
+  return idx<0?null:tracks.slice(idx+1).find(playable)||null;
 }
 function queue(job) {
   if(!isGM())return Promise.resolve();
@@ -224,20 +170,20 @@ async function sendState(s){await game.settings.set(M,"session",s);if(state?.tok
 async function playInternal(tabId,trackId){
   const cur=game.settings.get(M,"library");
   const t=cur.find(x=>x.id===tabId)?.tracks.find(x=>x.id===trackId);
-  if(!t||!validVideo(t.video))return;
-  await sendState({mode:"playing",video:t.video,title:t.title,tabId,trackId,controller:game.user.id,base:Number(t.start)||0,at:clock(),token:newId()});
+  if(!playable(t))return;
+  await sendState({mode:"playing",audio:t.audio,title:t.title,tabId,trackId,controller:game.user.id,base:Number(t.start)||0,at:clock(),token:newId()});
   if(!joined)startLocal();
 }
 function pauseOrResume(){
   return queue(async()=>{
-    const s=game.settings.get(M,"session"); if(!validVideo(s?.video))return;
+    const s=game.settings.get(M,"session"); if(!playable(s))return;
     await sendState({...s,mode:s.mode==="playing"?"paused":"playing",base:position(s,clock()),at:clock()});
   });
 }
 function nextTrack(){
   return queue(async()=>{
     const s=game.settings.get(M,"session");
-    const t=nextInTab(game.settings.get(M,"library"),s.tabId,s.trackId);
+    const t=nextAudio(game.settings.get(M,"library"),s.tabId,s.trackId);
     if(t)await playInternal(s.tabId,t.id);
     else ui.notifications?.info("В этой вкладке больше нет треков.");
   });
@@ -256,7 +202,7 @@ function resetListeners(){
 function updateTransport(){
   const p=admin.querySelector("[data-pause]"), n=admin.querySelector("[data-next]"), s=admin.querySelector("[data-stop]");
   if(p){p.textContent=state?.mode==="paused"?"Продолжить всем":"Пауза всем";p.disabled=!isActive();}
-  if(n)n.disabled=!isActive()||!nextInTab(library,state.tabId,state.trackId);
+  if(n)n.disabled=!isActive()||!nextAudio(library,state.tabId,state.trackId);
   if(s)s.disabled=!isActive();
   for(const row of admin.querySelectorAll("[data-track]"))row.classList.toggle("st-active",isActive()&&row.dataset.track===state.trackId);
 }
@@ -265,7 +211,7 @@ function renderAdmin(){
   if(!admin||!isGM()||!showAdmin)return;
   const selected=getSelected();tab=selected?.id;
   admin.replaceChildren();
-  const head=node("div",null,"st-strip");
+  const head=node("div",null,"st-strip st-panel-header");
   head.append(node("strong","Плейлисты мастера"),button("✕",()=>{showAdmin=false;admin.hidden=true;},"Закрыть список, не останавливая музыку"));
   const transport=node("div",null,"st-row");
   const pp=button("Пауза всем",pauseOrResume);pp.dataset.pause="yes";
@@ -282,7 +228,10 @@ function renderAdmin(){
   const create=node("button","＋ Вкладка");create.type="submit";addtab.append(name,create);
   addtab.addEventListener("submit",e=>{e.preventDefault();const title=validTitle(name.value);if(!title)return;changeLibrary(l=>{if(l.length>=30)throw new Error("Достигнут предел: 30 вкладок.");tab=newId();l.push({id:tab,name:title,tracks:[]});}).catch(notify);});
   roster=node("section",null,"st-listeners");
-  admin.append(head,transport,roster,tabs,addtab);renderRoster();
+  const body=node("div",null,"st-panel-body");
+  body.append(transport,roster,tabs,addtab);
+  admin.append(head,body);renderRoster();
+  wirePanelHandle(admin,head,"playlist");
   if(!selected)return;
   const rename=node("form",null,"st-form");
   const rn=textInput("Название текущей вкладки","Название вкладки");rn.value=selected.name;rn.maxLength=100;
@@ -293,7 +242,7 @@ function renderAdmin(){
   }));
   rename.addEventListener("submit",e=>{e.preventDefault();const label=validTitle(rn.value);if(!label||label===selected.name)return;changeLibrary(l=>{const t=l.find(x=>x.id===selected.id);if(!t)return false;t.name=label;}).catch(notify);});
   const form=node("form",null,"st-form");
-  const link=textInput("Ссылка на ролик YouTube","Ссылка на ролик YouTube");
+  const link=textInput("Аудиофайл или ссылка на YouTube","Путь к MP3 / OGG или ссылка");
   link.autocomplete="off"; link.spellcheck=false; link.inputMode="url";
   link.addEventListener("paste",e=>{
     if(!e.clipboardData)return;
@@ -301,26 +250,36 @@ function renderAdmin(){
     if(value && value!==e.clipboardData.getData("text/plain")){e.preventDefault();link.value=value;}
   });
   const title=textInput("Название трека по желанию","Название необязательно");title.maxLength=100;
-  const save=node("button","＋ Трек");save.type="submit"; form.append(link,title,save);
+  const save=node("button","＋ Трек");save.type="submit"; form.append(link,title,button("Выбрать файл",()=>pickAudio(path=>{link.value=path;})),save);
   form.addEventListener("submit",e=>{
-    e.preventDefault();const parsed=inspectVideo(link.value);
+    e.preventDefault();const audio=inspectAudio(link.value);
+    const parsed=audio?{audio,start:0}:inspectVideo(link.value);
     if(parsed.error){
       const messages={
         empty:"Поле «Ссылка на ролик YouTube» пустое. Вставь туда адрес, не в поле названия.",
         playlist:"В ссылке только плейлист. Открой нужный ролик и скопируй его адрес через «Поделиться».",
-        host:"Это не ссылка YouTube. Скопируй адрес ролика с youtube.com, music.youtube.com или youtu.be.",
+        host:"Нужен аудиофайл (например, MP3 или OGG) или ссылка на YouTube для закладки.",
         video:"В ссылке YouTube не найден ролик. Открой само видео и скопируй его адрес через «Поделиться».",
         format:"Не удалось разобрать адрес. Вставь одну ссылку на ролик."
       };
       notify(new Error(messages[parsed.error]));return;
     }
-    const label=validTitle(title.value)||"YouTube · "+parsed.video;
+    const label=validTitle(title.value)||validTitle(audio?audio.split("/").pop().split("?")[0]:"YouTube · "+parsed.video);
     changeLibrary(l=>{const target=l.find(x=>x.id===selected.id);if(!target)return false;if(target.tracks.length>=200)throw new Error("В плейлисте уже 200 треков."); target.tracks.push({...parsed,id:newId(),title:label});}).catch(notify);
   });
   const list=node("ol",null,"st-list");
   for(const [index,t] of selected.tracks.entries()){
     const item=node("li");item.dataset.track=t.id;
-    item.append(button("▶",()=>queue(()=>playInternal(selected.id,t.id)),"Запустить всем: "+t.title),node("span",t.title));
+    if(playable(t))item.append(button("▶",()=>queue(()=>playInternal(selected.id,t.id)),"Включить всем: "+t.title));
+    else if(validVideo(t.video)){
+      const bookmark=node("a","YouTube ↗");bookmark.href="https://www.youtube.com/watch?v="+t.video;
+      bookmark.target="_blank";bookmark.rel="noopener noreferrer";bookmark.title="Закладка: не проигрывается в Foundry";
+      item.append(bookmark,button("Привязать аудио",()=>pickAudio(path=>{
+        const audio=inspectAudio(path);if(!audio){notify(new Error("Выбери поддерживаемый аудиофайл."));return;}
+        changeLibrary(l=>{const track=l.find(x=>x.id===selected.id)?.tracks.find(x=>x.id===t.id);if(!track)return false;track.audio=audio;track.start=0;}).catch(notify);
+      })));
+    }
+    item.append(node("span",t.title));
     for(const [delta,char,tooltip] of [[-1,"↑","Выше"],[1,"↓","Ниже"]]){
       const move=button(char,()=>changeLibrary(l=>{const tracks=l.find(x=>x.id===selected.id)?.tracks;if(!tracks)return false;const i=tracks.findIndex(x=>x.id===t.id),j=i+delta;if(i<0||j<0||j>=tracks.length)return false;[tracks[i],tracks[j]]=[tracks[j],tracks[i]];}),tooltip);
       move.disabled=(index+delta<0||index+delta>=selected.tracks.length);item.append(move);
@@ -328,7 +287,7 @@ function renderAdmin(){
     item.append(button("✕",()=>changeLibrary(l=>{const target=l.find(x=>x.id===selected.id);if(!target)return false;target.tracks=target.tracks.filter(x=>x.id!==t.id);}),"Убрать из плейлиста: "+t.title));
     list.append(item);
   }
-  admin.append(rename,form,selected.tracks.length?list:node("p","Пока пусто. Вставь ссылку на ролик и нажми «＋ Трек».","st-muted"));
+  body.append(rename,form,node("p","Аудиофайлы играют в Foundry. Ссылки на YouTube сохраняются как закладки.","st-muted"),selected.tracks.length?list:node("p","Вкладка пока пуста.","st-muted"));
   updateTransport();
 }
 function setPanel(open){
@@ -336,6 +295,7 @@ function setPanel(open){
   if(controls)controls.hidden=!panelOpen;
   if(admin)admin.hidden=!panelOpen||!showAdmin;
   if(panelOpen&&showAdmin)renderAdmin();
+  if(panelOpen){restorePanel(controls,"controls");if(showAdmin)restorePanel(admin,"playlist");}
   updateLabels();
 }
 function needsMusic(){
@@ -361,6 +321,58 @@ Hooks.on?.("renderSceneControls",()=>{
   }
   refreshMusicButton();
 });
+function pickAudio(callback) {
+  const Picker=foundry.applications?.apps?.FilePicker?.implementation;
+  if(!Picker)throw new Error("Не удалось открыть список файлов Foundry. Вставь путь к файлу вручную.");
+  new Picker({type:"audio",callback}).render({force:true});
+}
+let panelLayout={}, frontPanel=0;
+const sizes={controls:[260,145],playlist:[320,200]};
+function applyBox(panel,key,box) {
+  if(!box||!["x","y","width","height"].every(k=>Number.isFinite(box[k])))return;
+  const fitted=fitPanel(box,window.innerWidth,window.innerHeight,...sizes[key]);
+  Object.assign(panel.style,{position:"fixed",right:"auto",bottom:"auto",left:fitted.x+"px",top:fitted.y+"px",
+    width:fitted.width+"px",height:fitted.height+"px"});
+}
+function restorePanel(panel,key){if(panel&&!panel.hidden)applyBox(panel,key,panelLayout[key]);}
+function wirePanelHandle(panel,header,key){
+  if(!panel.dataset.focusBound){
+    panel.dataset.focusBound="1";
+    panel.addEventListener("pointerdown",()=>{panel.style.zIndex=String(++frontPanel);},true);
+  }
+  const grip=directly("⤡",()=>{},"Изменить размер (или стрелками с клавиатуры)");
+  grip.className="st-grip";
+  panel.append(grip);
+  const rect=()=>{const {left:x,top:y,width,height}=panel.getBoundingClientRect();return {x,y,width,height};};
+  const save=()=>{
+    panelLayout={...panelLayout,[key]:rect()};
+    game.settings.set(M,"panelLayout",panelLayout).catch(notify);
+  };
+  function bind(handle,mode){
+    let drag;
+    handle.addEventListener("pointerdown",e=>{
+      if(e.button!==0||(mode==="move"&&e.target.closest?.("button,a,input")))return;
+      e.preventDefault();e.stopPropagation();
+      drag={id:e.pointerId,x:e.clientX,y:e.clientY,box:rect(),moved:false};
+      handle.setPointerCapture(e.pointerId);
+    });
+    handle.addEventListener("pointermove",e=>{
+      if(drag?.id!==e.pointerId)return;
+      const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+      if(!dx&&!dy&&!drag.moved)return;
+      drag.moved=true;
+      const b=drag.box;
+      applyBox(panel,key,mode==="move"?{...b,x:b.x+dx,y:b.y+dy}:{...b,width:b.width+dx,height:b.height+dy});
+    });
+    function finish(e){if(drag?.id!==e.pointerId)return;const {moved}=drag;drag=null;if(moved)save();}
+    for(const event of ["pointerup","pointercancel","lostpointercapture"])handle.addEventListener(event,finish);
+  }
+  bind(header,"move");bind(grip,"size");
+  grip.addEventListener("keydown",e=>{
+    const d={ArrowLeft:[-16,0],ArrowRight:[16,0],ArrowUp:[0,-16],ArrowDown:[0,16]}[e.key];if(!d)return;
+    const b=rect();e.preventDefault();e.stopPropagation();applyBox(panel,key,{...b,width:b.width+d[0],height:b.height+d[1]});save();
+  });
+}
 function createUI(){
   root=node("div",null,"soundtrack-tabs");
   root.id="soundtrack-tabs-ui";
@@ -370,35 +382,35 @@ function createUI(){
   controls.hidden=true;
   const titleBar=node("div",null,"st-panel-header");
   titleBar.append(node("strong","Музыка"),directly("×",()=>setPanel(false),"Свернуть настройки музыки"));
-  controls.append(titleBar);
+  const body=node("div",null,"st-panel-body");
+  controls.append(titleBar,body);
+  wirePanelHandle(controls,titleBar,"controls");
   const line=node("div",null,"st-row st-personal-volume");
   const volLabel=node("label","Моя громкость");
   slider=node("input");slider.type="range";slider.min="0";slider.max="100";slider.value=volume; slider.id="soundtrack-tabs-volume";volLabel.htmlFor=slider.id;
   sliderOut=node("output",volume+"%");
-  slider.addEventListener("input",()=>{volume=clampVolume(slider.value);sliderOut.textContent=volume+"%";if(ytReady)player.setVolume(volume);updateLabels();});
+  slider.addEventListener("input",()=>{volume=clampVolume(slider.value);sliderOut.textContent=volume+"%";if(player)player.volume=volume/100;updateLabels();});
   slider.addEventListener("change",()=>{game.settings.set(M,"myVolume",volume).catch(notify);});
-  line.append(volLabel,slider,sliderOut);controls.append(line);
-  if(isGM())controls.append(button("Плейлисты",()=>{showAdmin=!showAdmin;admin.hidden=!showAdmin||!panelOpen;if(showAdmin)renderAdmin();}));
+  line.append(volLabel,slider,sliderOut);body.append(line);
+  if(isGM())body.append(button("Плейлисты",()=>{showAdmin=!showAdmin;admin.hidden=!showAdmin||!panelOpen;if(showAdmin){renderAdmin();restorePanel(admin,"playlist");admin.style.zIndex=String(++frontPanel);}}));
   trackLabel=node("strong");
   joinBtn=directly("Слушать",handleJoin);
   status=node("p",null,"st-muted");status.role="status";
-  external=node("a","Открыть на YouTube");external.target="_blank";external.rel="noopener noreferrer";external.hidden=true;
-  const song=node("div",null,"st-song");song.append(trackLabel,joinBtn,status,external);
-  controls.append(song);
-  videoPanel=node("div",null,"st-video");videoPanel.hidden=true;
-  frame=node("div",null,"st-frame");videoPanel.append(frame);
+  const song=node("div",null,"st-song");song.append(trackLabel,joinBtn,status);
+  body.append(song);
   admin=node("section",null,"st-admin");admin.hidden=true;admin.setAttribute("aria-label","Плейлисты мастера");
-  root.append(badge,admin,videoPanel,controls);
+  root.append(badge,admin,controls);
   document.body.append(root);updateLabels();
 }
 Hooks.once("init",()=>{
   game.settings.register(M,"library",{scope:"world",config:false,type:Array,default:DEFAULT_TABS,onChange(v){library=v;renderAdmin();}});
   game.settings.register(M,"session",{scope:"world",config:false,type:Object,default:{mode:"stopped"},onChange:receive});
-  game.settings.register(M,"dockLeft",{scope:"client",config:false,type:Boolean,default:false,onChange(left){root?.classList.toggle("st-left",left);}});
-  game.settings.register(M,"myVolume",{scope:"client",config:false,type:Number,default:35,onChange(n){volume=clampVolume(n);if(slider){slider.value=volume;sliderOut.textContent=volume+"%";}if(ytReady)player.setVolume(volume);}});
+  game.settings.register(M,"panelLayout",{scope:"client",config:false,type:Object,default:{}});
+  game.settings.register(M,"myVolume",{scope:"client",config:false,type:Number,default:35,onChange(n){volume=clampVolume(n);if(slider){slider.value=volume;sliderOut.textContent=volume+"%";}if(player)player.volume=volume/100;}});
 });
 Hooks.once("ready",()=>{
   library=game.settings.get(M,"library");state=game.settings.get(M,"session");volume=clampVolume(game.settings.get(M,"myVolume"));
+  panelLayout=game.settings.get(M,"panelLayout")||{};
   createUI();
   game.socket?.on?.(CHANNEL,listenPacket);
   game.socket?.on?.("connect",()=>{
@@ -415,12 +427,7 @@ Hooks.once("ready",()=>{
   document.addEventListener("pointerdown",earlyGesture,true);
   document.addEventListener("keydown",earlyGesture,true);
   interval= setInterval(()=>sync(),4500);
-  document.addEventListener("visibilitychange",()=>{
-    if(joined&&isActive()){
-      if(ytReady){if(document.hidden)player.pauseVideo();else {sync(true);watchAutoplay();}}
-      else if(!document.hidden&&!player&&!pending&&!localError)startLocal();
-    }
-    updateLabels();
-  });
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden){sync();updateLabels();}});
+  window.addEventListener("resize",()=>{restorePanel(controls,"controls");restorePanel(admin,"playlist");});
   window.addEventListener("pagehide",e=>{if(!e.persisted){clearInterval(interval);clearInterval(statusesTimer);endPlayer();}},{once:true});
 });

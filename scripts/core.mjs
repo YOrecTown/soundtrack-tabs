@@ -109,7 +109,27 @@ export function listenerCode(x) {
   return "loading";
 }
 export function reconnectState(state, now, refresh) {
-  if(!validVideo(state?.video) || !["playing","paused"].includes(state?.mode)) return null;
+  if((!playable(state)&&!validVideo(state?.video)) || !["playing","paused"].includes(state?.mode)) return null;
   return {...state,refresh,base:position(state,now),at:now};
 }
 
+
+export function inspectAudio(value) {
+  const s=typeof value==="string"?value.trim():"";
+  if(!s||s.length>2048||/[\u0000-\u001f\\]/.test(s)||/^\/\//.test(s))return null;
+  try {
+    const u=new URL(s,"https://soundtrack.invalid/");
+    if(!/^https?:$/.test(u.protocol)||u.username||u.password||u.hash)return null;
+    if(/(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com|googlevideo\.com)$/i.test(u.hostname))return null;
+    if(!/\.(mp3|ogg|opus|wav|flac|aac|m4a|webm)$/i.test(u.pathname))return null;
+    return s;
+  }catch{return null;}
+}
+export const playable = t => !!inspectAudio(t?.audio);
+export function fitPanel(box,w,h,minW,minH) {
+  const clip=(n,lo,hi)=>Math.min(Math.max(lo,hi),Math.max(lo,n));
+  const usableW=Math.max(1,w-16),usableH=Math.max(1,h-16);
+  const width=clip(box.width,Math.min(minW,usableW),usableW);
+  const height=clip(box.height,Math.min(minH,usableH),usableH);
+  return {x:clip(box.x,8,w-width-8),y:clip(box.y,8,h-height-8),width,height};
+}

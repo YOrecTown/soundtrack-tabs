@@ -1,8 +1,8 @@
 {
   "id": "soundtrack-tabs",
   "title": "Soundtrack Tabs",
-  "description": "Синхронный YouTube-плеер: вкладки плейлистов мастера и личная громкость.",
-  "version": "0.1.3",
+  "description": "Аудиоплейлисты для Foundry: музыка без видео, личная громкость и подвижные панели.",
+  "version": "0.1.4",
   "compatibility": {
     "minimum": "14",
     "verified": "14",

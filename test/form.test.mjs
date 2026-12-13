@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 class Element {
-  constructor(tag){this.tagName=tag;this.children=[];this.handlers={};this.attributes={};this.dataset={};this.value="";this.classList={toggle(){}};}
+  constructor(tag){this.tagName=tag;this.children=[];this.handlers={};this.attributes={};this.dataset={};this.style={};this.value="";this.classList={toggle(){}};}
   append(...children){this.children.push(...children);}
   replaceChildren(...children){this.children=children;}
+  setPointerCapture(){}
+  getBoundingClientRect(){const n=(k,d)=>parseFloat(this.style[k])||d;return {left:n("left",60),top:n("top",150),width:n("width",340),height:n("height",280)};}
   setAttribute(k,v){this.attributes[k]=v;}
   addEventListener(k,f){this.handlers[k]=f;}
   querySelectorAll(selector){
@@ -18,7 +20,7 @@ test("GM add form saves browser and rich clipboard URLs but rejects a playlist b
   const ready={},events={},reg=new Map(),values=new Map(),errors=[];
   globalThis.Hooks={once:(k,f)=>ready[k]=f,on:(k,f)=>events[k]=f};
   globalThis.document={body:new Element("body"),createElement:t=>new Element(t),addEventListener(){}};
-  globalThis.window={addEventListener(){}};
+  globalThis.window={addEventListener(){},innerWidth:1000,innerHeight:750};
   globalThis.foundry={utils:{deepClone:structuredClone,randomID:()=>String(Math.random())}};
   globalThis.ui={notifications:{error:t=>errors.push(t)}};
   globalThis.game={user:{id:"gm",isGM:true},users:{contents:[]},settings:{
@@ -35,13 +37,27 @@ test("GM add form saves browser and rich clipboard URLs but rejects a playlist b
   assert.equal(controls["soundtrack-tabs"].icon,"fa-solid fa-music");
   assert.equal(controls["soundtrack-tabs"].order,-100);
   const dock=document.body.all(e=>e.className==="st-dock")[0];
-  const video=document.body.all(e=>e.className==="st-video")[0];
+  assert.equal(document.body.all(e=>["iframe","video"].includes(e.tagName)).length,0);
   assert.equal(dock.hidden,true);
   controls["soundtrack-tabs"].onChange(null,true);
   assert.equal(dock.hidden,false);
-  assert.equal(video.hidden,true);
+  assert.equal(document.body.all(e=>e.tagName==="input"&&e.type==="range").length,1);
   document.body.all(e=>e.tagName==="button"&&e.textContent==="Плейлисты")[0].fire("click");
   await new Promise(setImmediate);
+  for(const [css,key] of [["st-admin","playlist"],["st-dock","controls"]]){
+    const panel=document.body.all(e=>e.className===css)[0];
+    const head=panel.all(e=>e.className?.includes("st-panel-header"))[0];
+    const grip=panel.all(e=>e.className==="st-grip")[0];
+    const start={pointerId:5,button:0,clientX:80,clientY:180,target:head};
+    head.fire("pointerdown",start);
+    head.fire("pointermove",{...start,clientX:183,clientY:214});
+    head.fire("pointerup",start);
+    assert.deepEqual(values.get("panelLayout")[key],{x:163,y:184,width:340,height:280});
+    grip.fire("pointerdown",{...start,target:grip});
+    grip.fire("pointermove",{...start,clientX:128,clientY:208});
+    grip.fire("pointerup",start);
+    assert.deepEqual(values.get("panelLayout")[key],{x:163,y:184,width:388,height:308});
+  }
   const getForm=()=>document.body.all(e=>e.tagName==="form"&&e.children.some(x=>x.inputMode==="url"))[0];
   const submit=async(input)=>{const form=getForm();assert.ok(form,errors.join(" | "));form.children[0].value=input;form.fire("submit");await new Promise(setImmediate);};
   const id="3gR-OWDBQDQ";
@@ -55,5 +71,28 @@ test("GM add form saves browser and rich clipboard URLs but rejects a playlist b
   field.fire("paste",{preventDefault(){intercepted=true;},clipboardData:{getData:key=>key==="text/plain"?"Track":"<a href='https://youtu.be/"+id+"'>Track</a>"}});
   assert.equal(intercepted,true);form.fire("submit");await new Promise(setImmediate);
   assert.equal(values.get("library")[0].tracks.length,2);
+  await submit("sounds/river night.ogg");
+  assert.equal(values.get("library")[0].tracks[2].audio,"sounds/river night.ogg");
+  const play=document.body.all(e=>e.tagName==="button"&&e.textContent==="▶");
+  assert.equal(play.length,1,"YouTube entries are bookmarks, not embedded players");
+  const played=[];
+  globalThis.foundry.utils.getRoute=s=>"/"+s;
+  globalThis.Audio=class {
+    constructor(){this.paused=true;this.readyState=3;this.currentTime=0;this.events={};played.push(this);}
+    addEventListener(name,fn){this.events[name]=fn;}
+    async play(){this.paused=false;}
+    pause(){this.paused=true;}
+    removeAttribute(){delete this.src;}
+    load(){}
+  };
+  play[0].fire("click");await new Promise(setImmediate);
+  assert.equal(played[0].src,"/sounds/river night.ogg");
+  assert.equal(played[0].paused,false);
+  const slider=document.body.all(e=>e.type==="range")[0];
+  slider.value="72";slider.fire("input");
+  assert.equal(played[0].volume,.72);
   controls["soundtrack-tabs"].onChange(null,true);assert.equal(dock.hidden,true);
+  assert.equal(played[0].paused,false,"closing the panel does not stop audio");
+  assert.equal(document.body.all(e=>["iframe","video"].includes(e.tagName)).length,0);
+
 });
