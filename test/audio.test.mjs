@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {inspectAudio,fitPanel,reconnectState,videoDock,trackSources} from "../scripts/core.mjs";
+import {inspectAudio,fitPanel,reconnectState,videoDock,trackSources,seekSession} from "../scripts/core.mjs";
 test("audio sources accept Foundry paths and direct audio only",()=>{
   assert.equal(inspectAudio("sounds/river.ogg"),"sounds/river.ogg");
   assert.equal(inspectAudio("https://cdn.example.test/river.mp3?sig=foo"),"https://cdn.example.test/river.mp3?sig=foo");
@@ -25,4 +25,13 @@ test("A track can keep both sources without making YouTube the default",()=>{
   assert.deepEqual(trackSources({audio:"sounds/rain.ogg",video:"3gR-OWDBQDQ"}),[
     {kind:"audio",audio:"sounds/rain.ogg"},{kind:"youtube",video:"3gR-OWDBQDQ"}
   ]);
+});
+
+test("shared seek preserves pause and rejects stale or invalid input",()=>{
+  const playing={audio:"sounds/rain.ogg",mode:"playing",token:"track",base:1,at:0};
+  assert.deepEqual(seekSession(playing,"track",30,90,1000,"s1"),{...playing,base:30,at:1000,seek:"s1"});
+  assert.equal(seekSession({...playing,mode:"paused"},"track",900,80,1000,"s2").mode,"paused");
+  assert.equal(seekSession(playing,"track",900,80,1000,"s2").base,79.9);
+  assert.equal(seekSession(playing,"previous",40,90,1000,"s3"),null);
+  assert.equal(seekSession(playing,"track",Infinity,90,1000,"s3"),null);
 });

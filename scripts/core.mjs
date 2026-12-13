@@ -152,3 +152,9 @@ export function videoDock(bounds,w,h,right=w) {
   }
   return {x:maxX,y:maxY};
 }
+
+export function seekSession(state, token, seconds, duration, now, revision){
+  if(!token||state?.token!==token||!trackSources(state).length||!["playing","paused"].includes(state.mode))return null;
+  if(!Number.isFinite(seconds)||!Number.isFinite(duration)||duration<1||!Number.isFinite(now)||!revision)return null;
+  return {...state,base:Math.max(0,Math.min(seconds,duration-.1)),at:now,seek:revision};
+}

@@ -5,3 +5,8 @@ main iframe{display:block;width:100%;min-width:200px;height:200px;border:0}
 p{margin:6px 0;color:#d4d8e2;font-size:12px}
 
 .window-volume{display:flex;align-items:center;gap:7px;margin:6px 0}.window-volume label{flex:none}.window-volume input{flex:1;min-width:45px;accent-color:#86b5ff}.window-volume output{min-width:32px;text-align:right}
+
+.st-seek{display:grid;grid-template-columns:1fr auto;align-items:center;gap:3px 8px;padding:4px 0}
+.st-seek label{grid-column:1 / -1;font-weight:650}
+.st-seek input[type=range]{width:100%;margin:0;accent-color:#86b5ff}
+.st-seek output{white-space:nowrap;min-width:5.25em;text-align:right;font-size:12px}

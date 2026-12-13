@@ -70,3 +70,8 @@ button.st-music-alert[data-control="soundtrack-tabs"],#soundtrack-tabs-ui .st-mu
 .soundtrack-tabs .st-youtube-dock .st-youtube-mount,.soundtrack-tabs .st-youtube-dock iframe{display:block;width:200px;height:200px;border:0}
 
 .soundtrack-tabs .st-youtube-dock{z-index:10000}
+
+.st-seek{display:grid;grid-template-columns:1fr auto;align-items:center;gap:3px 8px;padding:4px 0}
+.st-seek label{grid-column:1 / -1;font-weight:650}
+.st-seek input[type=range]{width:100%;margin:0;accent-color:#86b5ff}
+.st-seek output{white-space:nowrap;min-width:5.25em;text-align:right;font-size:12px}

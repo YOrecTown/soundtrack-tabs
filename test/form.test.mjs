@@ -92,7 +92,7 @@ test("GM add form saves browser and rich clipboard URLs but rejects a playlist b
   play[0].fire("click");await new Promise(setImmediate);
   assert.equal(played[0].src,"/sounds/river night.ogg");
   assert.equal(played[0].paused,false);
-  const slider=document.body.all(e=>e.type==="range")[0];
+  const slider=document.body.all(e=>e.id==="soundtrack-tabs-volume")[0];
   slider.value="72";slider.fire("input");
   assert.equal(played[0].volume,.72);
   controls["soundtrack-tabs"].onChange(null,true);assert.equal(dock.hidden,true);
@@ -107,6 +107,7 @@ test("GM add form saves browser and rich clipboard URLs but rejects a playlist b
     constructor(mount,options){this.options=options;this.current=0;this.iframe={};yt.push(this);}
     getIframe(){return this.iframe;}
     getPlayerState(){return this.current;}
+    getDuration(){return 120;}
     setVolume(n){this.volume=n;}
     loadVideoById(v){this.loaded=v;this.current=1;}
     pauseVideo(){this.current=2;}
@@ -153,7 +154,7 @@ test("GM add form saves browser and rich clipboard URLs but rejects a playlist b
   popButton.fire("click");
   assert.equal(opens.length,2);
   assert.match(opens[1][0],/detached[/]index[.]html$/);
-  const [popLabel,audioUI,popMount]=childBody.children;
+  const [popLabel,audioUI,popupSeek,popMount]=childBody.children;
   assert.equal(popMount.tagName,"main","The player is mounted in a real document, not a loaded module HTML file");
   const popupVolume=audioUI.children[1];
   assert.equal(popupVolume.value,72);
@@ -171,12 +172,27 @@ test("GM add form saves browser and rich clipboard URLs but rejects a playlist b
     assert.equal(values.get("myVolume"),85);
     assert.equal(slider.value,85);
     assert.equal(small.loaded.videoId,"3gR-OWDBQDQ");
+    const shared=popupSeek.children[1];
+    assert.equal(shared.disabled,true,"Wait for the video duration");
+    small.options.events.onStateChange({target:small,data:1});
+    assert.equal(shared.disabled,false);
+    shared.value="45";shared.fire("input");
+    assert.equal(values.get("session").seek,undefined,"Preview does not change the session");
+    shared.fire("change");await new Promise(setImmediate);
+    assert.equal(values.get("session").base,45);
+    assert.ok(small.seconds>=45&&small.seconds<=46);
+    assert.equal(values.get("session").token,"remote-1","Shared seek does not recreate the player");
     document.hidden=true;
     await game.settings.set("soundtrack-tabs","session",{...remote,video:"faFaPCqA5Xw",title:"Второй",token:"remote-2"});
     assert.equal(small.loaded.videoId,"faFaPCqA5Xw","Changing the shared track updates the existing window and iframe");
     assert.equal(opens.length,2);
     assert.match(popLabel.textContent,/Второй/);
     await game.settings.set("soundtrack-tabs","session",{...game.settings.get("soundtrack-tabs","session"),mode:"paused"});
+    assert.equal(small.current,2);
+    small.options.events.onStateChange({target:small,data:5});
+    shared.value="70";shared.fire("input");shared.fire("change");await new Promise(setImmediate);
+    assert.equal(values.get("session").base,70);
+    assert.equal(values.get("session").mode,"paused");
     assert.equal(small.current,2);
     document.hidden=false;
     popButton.fire("click");await new Promise(setImmediate);
