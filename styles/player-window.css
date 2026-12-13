@@ -1,0 +1,5 @@
+html{color-scheme:dark;font:14px/1.35 system-ui,sans-serif}
+body{margin:8px;background:#202632;color:#f3f5ff}
+header{margin-bottom:6px;overflow-wrap:anywhere}
+main iframe{display:block;width:100%;min-width:200px;height:200px;border:0}
+p{margin:6px 0;color:#d4d8e2;font-size:12px}

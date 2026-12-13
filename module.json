@@ -2,7 +2,7 @@
   "id": "soundtrack-tabs",
   "title": "Soundtrack Tabs",
   "description": "Аудиоплейлисты и компактный YouTube-плеер для Foundry с личной громкостью.",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "compatibility": {
     "minimum": "14",
     "verified": "14",

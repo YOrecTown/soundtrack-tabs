@@ -22,7 +22,8 @@ test("GM add form saves browser and rich clipboard URLs but rejects a playlist b
   globalThis.document={body:new Element("body"),createElement:t=>new Element(t),addEventListener(){}};
   globalThis.window={addEventListener(){},innerWidth:1000,innerHeight:750};
   globalThis.foundry={utils:{deepClone:structuredClone,randomID:()=>String(Math.random())}};
-  globalThis.ui={notifications:{error:t=>errors.push(t)}};
+  const warnings=[];
+  globalThis.ui={notifications:{error:t=>errors.push(t),warn:t=>warnings.push(t)}};
   globalThis.game={user:{id:"gm",isGM:true},users:{contents:[]},settings:{
     register:(m,k,c)=>{reg.set(k,c);values.set(k,c.default);},
     get:(m,k)=>values.get(k),
@@ -108,6 +109,8 @@ test("GM add form saves browser and rich clipboard URLs but rejects a playlist b
     setVolume(n){this.volume=n;}
     loadVideoById(v){this.loaded=v;this.current=1;}
     pauseVideo(){this.current=2;}
+    playVideo(){this.current=1;}
+    seekTo(n){this.seconds=n;}
     destroy(){this.destroyed=true;}
   }};
   globalThis.canvas={dimensions:{rect:{x:0,y:0,width:590,height:650}},stage:{worldTransform:{apply:p=>p}}};
@@ -131,5 +134,46 @@ test("GM add form saves browser and rich clipboard URLs but rejects a playlist b
   await game.settings.set("soundtrack-tabs","session",{mode:"stopped"});
   assert.equal(ytDock.hidden,true);
   assert.equal(yt[0].destroyed,true);
+
+  controls["soundtrack-tabs"].onChange(null,true);
+  const popButton=document.body.all(e=>e.textContent==="YouTube в отдельном окне")[0];
+  const popMount=new Element("main"),popLabel=new Element("header");
+  const child={closed:false,YT:globalThis.YT,document:{
+    createElement:t=>new Element(t),
+    getElementById:id=>id.endsWith("-player")?popMount:popLabel
+  },close(){this.closed=true;}};
+  const opens=[];
+  window.open=(...args)=>{opens.push(args);return null;};
+  popButton.fire("click");
+  assert.match(warnings[0],/заблокировал окно/);
+  window.open=(...args)=>{opens.push(args);return child;};
+  popButton.fire("click");
+  assert.equal(opens.length,2);
+  assert.match(opens[1][0],/soundtrack-tabs[/]scripts[/]player-window[.]html$/);
+  assert.equal(ytDock.hidden,true,"The popup replaces the map player");
+  const remote={mode:"playing",video:"3gR-OWDBQDQ",title:"Первый",token:"remote-1",base:10,at:Date.now()};
+  globalThis.setTimeout=(...args)=>{const timer=realTimeout(...args);timer.unref();return timer;};
+  try{
+    await game.settings.set("soundtrack-tabs","session",remote);
+    await new Promise(setImmediate);
+    const small=yt[1];small.options.events.onReady({target:small});
+    assert.equal(small.options.width,320);
+    assert.ok(popMount.children.length);
+    assert.equal(small.loaded.videoId,"3gR-OWDBQDQ");
+    document.hidden=true;
+    await game.settings.set("soundtrack-tabs","session",{...remote,video:"faFaPCqA5Xw",title:"Второй",token:"remote-2"});
+    assert.equal(small.loaded.videoId,"faFaPCqA5Xw","Changing the shared track updates the existing window and iframe");
+    assert.equal(opens.length,2);
+    assert.match(popLabel.textContent,/Второй/);
+    await game.settings.set("soundtrack-tabs","session",{...game.settings.get("soundtrack-tabs","session"),mode:"paused"});
+    assert.equal(small.current,2);
+    document.hidden=false;
+    popButton.fire("click");await new Promise(setImmediate);
+    assert.equal(child.closed,true);
+    assert.equal(small.destroyed,true);
+    assert.equal(ytDock.hidden,false);
+    assert.equal(yt[2].options.width,200);
+    await game.settings.set("soundtrack-tabs","session",{mode:"stopped"});
+  }finally{globalThis.setTimeout=realTimeout;}
 
 });
