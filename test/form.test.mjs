@@ -19,7 +19,8 @@ class Element {
 test("GM add form saves browser and rich clipboard URLs but rejects a playlist by itself",async()=>{
   const ready={},events={},reg=new Map(),values=new Map(),errors=[];
   globalThis.Hooks={once:(k,f)=>ready[k]=f,on:(k,f)=>events[k]=f};
-  globalThis.document={body:new Element("body"),createElement:t=>new Element(t),addEventListener(){}};
+  const docEvents={};
+  globalThis.document={body:new Element("body"),createElement:t=>new Element(t),addEventListener:(name,fn)=>{docEvents[name]=fn;}};
   globalThis.window={addEventListener(){},innerWidth:1000,innerHeight:750};
   globalThis.foundry={utils:{deepClone:structuredClone,randomID:()=>String(Math.random())}};
   const warnings=[];
@@ -128,6 +129,9 @@ test("GM add form saves browser and rich clipboard URLs but rejects a playlist b
   assert.equal(yt[0].loaded.videoId,id);
   assert.ok(yt[0].loaded.startSeconds>=22);
   assert.equal(yt[0].volume,72);
+  document.hidden=true;docEvents.visibilitychange();
+  assert.equal(yt[0].current,1,"Minimizing Foundry does not issue a pause");
+  document.hidden=false;docEvents.visibilitychange();
   controls["soundtrack-tabs"].onChange(null,true);
   controls["soundtrack-tabs"].onChange(null,true);
   assert.equal(ytDock.hidden,false,"Playing YouTube remains visible when other panels collapse");
@@ -137,10 +141,9 @@ test("GM add form saves browser and rich clipboard URLs but rejects a playlist b
 
   controls["soundtrack-tabs"].onChange(null,true);
   const popButton=document.body.all(e=>e.textContent==="YouTube в отдельном окне")[0];
-  const popMount=new Element("main"),popLabel=new Element("header");
-  const child={closed:false,YT:globalThis.YT,document:{
-    createElement:t=>new Element(t),
-    getElementById:id=>id.endsWith("-player")?popMount:popLabel
+  const childBody=new Element("body");
+  const child={closed:false,location:{pathname:"/modules/soundtrack-tabs/scripts/player-window.txt"},YT:globalThis.YT,document:{
+    createElement:t=>new Element(t),body:childBody,head:new Element("head")
   },close(){this.closed=true;}};
   const opens=[];
   window.open=(...args)=>{opens.push(args);return null;};
@@ -149,7 +152,11 @@ test("GM add form saves browser and rich clipboard URLs but rejects a playlist b
   window.open=(...args)=>{opens.push(args);return child;};
   popButton.fire("click");
   assert.equal(opens.length,2);
-  assert.match(opens[1][0],/soundtrack-tabs[/]scripts[/]player-window[.]html$/);
+  assert.match(opens[1][0],/scripts[/]player-window[.]txt$/);
+  const [popLabel,audioUI,popMount]=childBody.children;
+  assert.equal(popMount.tagName,"main","The player is mounted in a real document, not a loaded module HTML file");
+  const popupVolume=audioUI.children[1];
+  assert.equal(popupVolume.value,72);
   assert.equal(ytDock.hidden,true,"The popup replaces the map player");
   const remote={mode:"playing",video:"3gR-OWDBQDQ",title:"Первый",token:"remote-1",base:10,at:Date.now()};
   globalThis.setTimeout=(...args)=>{const timer=realTimeout(...args);timer.unref();return timer;};
@@ -159,6 +166,10 @@ test("GM add form saves browser and rich clipboard URLs but rejects a playlist b
     const small=yt[1];small.options.events.onReady({target:small});
     assert.equal(small.options.width,320);
     assert.ok(popMount.children.length);
+    popupVolume.value="85";popupVolume.fire("input");popupVolume.fire("change");
+    assert.equal(small.volume,85);
+    assert.equal(values.get("myVolume"),85);
+    assert.equal(slider.value,85);
     assert.equal(small.loaded.videoId,"3gR-OWDBQDQ");
     document.hidden=true;
     await game.settings.set("soundtrack-tabs","session",{...remote,video:"faFaPCqA5Xw",title:"Второй",token:"remote-2"});

@@ -1,7 +1,7 @@
 import {MODULE as M,DEFAULT_TABS,inspectVideo,pasteVideo,position,clampVolume,validVideo,inspectAudio,playable,fitPanel,videoDock,youtubeError,trackSources,STATUS_LABELS,listenerCode,reconnectState} from "./core.mjs";
 
 const youtubeLoads=new WeakMap();
-let youtube, ytKey, ytDock, ytMount, dockFrame, videoHost, popup, popupButton, hasVideoPlayed=false, library, state, volume, tab, root, player, interval, serial=Promise.resolve(), localError="";
+let youtube, ytKey, ytDock, ytMount, dockFrame, videoHost, popup, popupUI, popupReady, popupButton, hasVideoPlayed=false, library, state, volume, tab, root, player, interval, serial=Promise.resolve(), localError="";
 let joined=false, blocked=false, pending=false, lastSeek=0, generation=0, playAttempt=0;
 let optedOut=false, didInteract=false, statusKey="", statusesTimer;
 const listeners=new Map();
@@ -81,7 +81,7 @@ function scheduleDock(){
 }
 function popupOpen(){return !!popup&&!popup.closed;}
 function closePopup(){
-  const old=popup;popup=null;
+  const old=popup;popup=null;popupUI=null;popupReady=null;
   try {if(old&&!old.closed)old.close();}catch{}
 }
 function togglePopup(){
@@ -92,44 +92,77 @@ function togglePopup(){
     else updateLabels();
     return;
   }
-  const route=foundry.utils.getRoute("modules/"+M+"/scripts/player-window.html");
+  const route=foundry.utils.getRoute("modules/"+M+"/scripts/player-window.txt");
   const child=window.open(route,"_blank","popup,width=360,height=300,resizable=yes");
   if(!child){
     ui.notifications?.warn("Браузер заблокировал окно. Разреши всплывающие окна для Foundry или используй плеер у карты.");
     return;
   }
   popup=child;
+  popupReady=preparePopup(child,new URL(route,location.href||location.origin).pathname);
+  popupReady.catch(e=>{if(popup===child){closePopup();if(isVideo()&&isActive()&&joined)startLocal();else updateLabels();notify(e);}});
   if(isVideo()&&isActive())startLocal();
   else if(!joined){joined=true;optedOut=false;if(isActive())startLocal();else updateLabels();}
   else updateLabels();
 }
 function checkPopup(){
   if(!popup||popupOpen())return;
-  const wasVideo=videoHost===popup&&isVideo()&&isActive();popup=null;
+  const wasVideo=videoHost===popup&&isVideo()&&isActive();popup=null;popupUI=null;popupReady=null;
   if(wasVideo){joined=false;optedOut=true;localError="";endPlayer();}
   updateLabels();
 }
 function popupText(title){
-  if(!popupOpen())return;
-  try{
-    const label=popup.document.getElementById("soundtrack-window-label");
-    if(label)label.textContent=title;
-  }catch{}
+  if(popupOpen()&&popupUI)popupUI.label.textContent=title;
 }
-function waitForPopup(host){
+function applyVolume(value,userChange=false){
+  volume=clampVolume(value);
+  if(slider){slider.value=volume;sliderOut.textContent=volume+"%";}
+  if(popupUI){popupUI.volume.value=volume;popupUI.percent.textContent=volume+"%";}
+  if(player)player.volume=volume/100;
+  youtube?.setVolume?.(volume);
+  if(userChange&&volume>0&&youtube?.isMuted?.())youtube.unMute();
+}
+function saveVolume(){game.settings.set(M,"myVolume",volume).catch(notify);}
+function wireVolume(input){
+  input.addEventListener("input",()=>{applyVolume(input.value,true);updateLabels();});
+  input.addEventListener("change",saveVolume);
+}
+function preparePopup(host,pathname){
   return new Promise((resolve,reject)=>{
-    const start=Date.now();
-    const check=()=>{
-      if(host.closed||host!==popup){reject(new Error("Окно YouTube закрыто."));return;}
+    const deadline=Date.now()+6000;
+    function check(){
+      if(host.closed||popup!==host){reject(new Error("Окно YouTube закрыто."));return;}
       try{
-        const mount=host.document.getElementById("soundtrack-window-player");
-        if(mount){resolve(mount);return;}
-      }catch{reject(new Error("Не удалось подключиться к окну. Верни плеер к карте или открой окно заново."));return;}
-      if(Date.now()-start>6000){reject(new Error("Окно YouTube не загрузилось."));return;}
-      setTimeout(check,60);
-    };
+        if(host.location.pathname===pathname&&host.document.readyState!=="loading"){
+          popupUI=buildPopup(host);resolve(popupUI);updateLabels();return;
+        }
+      }catch(e){reject(e);return;}
+      if(Date.now()>deadline){reject(new Error("Не удалось открыть отдельное окно YouTube."));return;}
+      setTimeout(check,40);
+    }
     check();
   });
+}
+function buildPopup(host){
+  // Foundry serves module markup as text. Load a same-origin shell, then
+  // replace its text viewer with our own DOM and keep the normal HTTP origin.
+  const doc=host.document;
+  doc.title="Музыка Foundry · YouTube";
+  const meta=doc.createElement("meta");meta.name="viewport";meta.content="width=device-width, initial-scale=1";
+  const ref=doc.createElement("meta");ref.name="referrer";ref.content="strict-origin-when-cross-origin";
+  const css=doc.createElement("link");css.rel="stylesheet";
+  css.href=new URL(foundry.utils.getRoute("modules/"+M+"/styles/player-window.css"),location.href||location.origin).href;
+  doc.head.append(meta,ref,css);
+  const label=doc.createElement("header");label.setAttribute("role","status");label.textContent="Нет активного видео";
+  const mount=doc.createElement("main");mount.setAttribute("aria-label","Плеер YouTube");
+  const controls=doc.createElement("div");controls.className="window-volume";
+  const name=doc.createElement("label");name.htmlFor="soundtrack-window-volume";name.textContent="Моя громкость";
+  const input=doc.createElement("input");input.id=name.htmlFor;input.type="range";input.min="0";input.max="100";input.value=volume;
+  const percent=doc.createElement("output");percent.textContent=volume+"%";
+  const hint=doc.createElement("p");hint.textContent="Окно можно свернуть обычной кнопкой Windows или убрать с экрана через Alt+Tab.";
+  wireVolume(input);
+  controls.append(name,input,percent);doc.body.replaceChildren(label,controls,mount,hint);
+  return {label,mount,volume:input,percent};
 }
 function getYouTube(host){
   if(host.YT?.Player)return Promise.resolve(host.YT);
@@ -150,7 +183,7 @@ function endVideo(){
   const old=youtube;youtube=null;ytKey=null;hasVideoPlayed=false;
   const host=videoHost;videoHost=null;
   if(host&&host!==globalThis){
-    try{host.document.getElementById("soundtrack-window-player")?.replaceChildren();}catch{}
+    if(host===popup)popupUI?.mount.replaceChildren();
     popupText("Нет активного видео");
   }
   try {old?.destroy();}catch{}
@@ -158,7 +191,6 @@ function endVideo(){
 }
 function syncVideo(force=false){
   if(!youtube||!joined||!isActive()||localError||pending)return;
-  if(videoHost===globalThis&&document.hidden){youtube.pauseVideo?.();return;}
   const wanted=position(state,clock());
   const duration=youtube.getDuration?.()||0;
   const target=duration?Math.min(wanted,Math.max(0,duration-.1)):wanted;
@@ -193,7 +225,8 @@ async function startYouTube(g){
   pending=true;updateLabels();scheduleDock();
   const live=()=>generation===g&&joined&&isVideo()&&(local||(!host.closed&&host===popup));
   try{
-    const container=local?ytMount:await waitForPopup(host);
+    const container=local?ytMount:(await popupReady)?.mount;
+    if(!container)throw new Error("Не удалось открыть содержимое отдельного окна.");
     if(!live())return;
     if(!local)popupText("Загружается: "+(state.title||"YouTube"));
     const Y=await getYouTube(host);if(!live())return;
@@ -209,12 +242,12 @@ async function startYouTube(g){
         }
         youtube.setVolume(volume);syncVideo();updateLabels();
       },
-      onAutoplayBlocked(){if(live()&&!(local&&document.hidden)&&state.mode==="playing"){blocked=true;updateLabels();}},
+      onAutoplayBlocked(){if(live()&&state.mode==="playing"){blocked=true;updateLabels();}},
       onStateChange(e){
         if(!live())return;
         if(e.data===1){
           blocked=false;hasVideoPlayed=true;
-          if(state.mode==="paused"||(local&&document.hidden))e.target.pauseVideo();
+          if(state.mode==="paused")e.target.pauseVideo();
         }
         if(e.data===0&&hasVideoPlayed)finishVideo();
         updateLabels();
@@ -232,7 +265,7 @@ function endPlayer() {
 }
 function selfCode(){
   return listenerCode({optedOut,joined,active:isActive(),error:!!localError,
-    paused:state?.mode==="paused",hidden:isVideo()&&videoHost===globalThis&&document.hidden,blocked,localPaused:isVideo()&&hasVideoPlayed&&youtube?.getPlayerState?.()===2&&(videoHost!==globalThis||!document.hidden),playing:isPlaying(),volume});
+    paused:state?.mode==="paused",blocked,localPaused:isVideo()&&hasVideoPlayed&&youtube?.getPlayerState?.()===2,playing:isPlaying(),volume});
 }
 function stamp(){return isActive()?String(state.token||"")+":"+String(state.refresh||""):"idle";}
 function sendReport(force=false){
@@ -576,8 +609,7 @@ function createUI(){
   const volLabel=node("label","Моя громкость");
   slider=node("input");slider.type="range";slider.min="0";slider.max="100";slider.value=volume; slider.id="soundtrack-tabs-volume";volLabel.htmlFor=slider.id;
   sliderOut=node("output",volume+"%");
-  slider.addEventListener("input",()=>{volume=clampVolume(slider.value);sliderOut.textContent=volume+"%";if(player)player.volume=volume/100;youtube?.setVolume?.(volume);updateLabels();});
-  slider.addEventListener("change",()=>{game.settings.set(M,"myVolume",volume).catch(notify);});
+  wireVolume(slider);
   line.append(volLabel,slider,sliderOut);body.append(line);
   if(isGM())body.append(button("Плейлисты",()=>{showAdmin=!showAdmin;admin.hidden=!showAdmin||!panelOpen;if(showAdmin){renderAdmin();restorePanel(admin,"playlist");admin.style.zIndex=String(++frontPanel);}}));
   trackLabel=node("strong");
@@ -596,7 +628,7 @@ Hooks.once("init",()=>{
   game.settings.register(M,"library",{scope:"world",config:false,type:Array,default:DEFAULT_TABS,onChange(v){library=v;renderAdmin();}});
   game.settings.register(M,"session",{scope:"world",config:false,type:Object,default:{mode:"stopped"},onChange:receive});
   game.settings.register(M,"panelLayout",{scope:"client",config:false,type:Object,default:{}});
-  game.settings.register(M,"myVolume",{scope:"client",config:false,type:Number,default:35,onChange(n){volume=clampVolume(n);if(slider){slider.value=volume;sliderOut.textContent=volume+"%";}if(player)player.volume=volume/100;youtube?.setVolume?.(volume);}});
+  game.settings.register(M,"myVolume",{scope:"client",config:false,type:Number,default:35,onChange(n){applyVolume(n);updateLabels();}});
 });
 Hooks.once("ready",()=>{
   library=game.settings.get(M,"library");state=game.settings.get(M,"session");volume=clampVolume(game.settings.get(M,"myVolume"));
@@ -617,7 +649,7 @@ Hooks.once("ready",()=>{
   document.addEventListener("pointerdown",earlyGesture,true);
   document.addEventListener("keydown",earlyGesture,true);
   interval=setInterval(()=>{checkPopup();sync();},4500);
-  document.addEventListener("visibilitychange",()=>{if(isVideo()&&joined&&videoHost===globalThis){sync(true);scheduleDock();}else if(!document.hidden)sync();updateLabels();});
+  document.addEventListener("visibilitychange",()=>{if(!document.hidden){checkPopup();sync();scheduleDock();}updateLabels();});
   window.addEventListener("resize",()=>{restorePanel(controls,"controls");restorePanel(admin,"playlist");scheduleDock();});
   Hooks.on?.("canvasPan",scheduleDock);
   Hooks.on?.("canvasReady",scheduleDock);
