@@ -24,7 +24,7 @@ jobs:
           m.url=process.env.GITHUB_SERVER_URL+"/"+process.env.GITHUB_REPOSITORY;
           m.manifest=m.url+"/releases/latest/download/module.json";
           m.download=m.url+"/releases/download/"+tag+"/"+m.id+".zip";
-          for(const path of [...m.esmodules,...m.styles,"styles/player-window.css","scripts/player-window.txt"])if(!fs.statSync("dist/package/"+path).isFile())throw Error("Missing file: "+path);
+          for(const path of [...m.esmodules,...m.styles,"styles/player-window.css"])if(!fs.statSync("dist/package/"+path).isFile())throw Error("Missing file: "+path);
           fs.writeFileSync("dist/package/module.json",JSON.stringify(m,null,2)+"\n");
           JS
           (cd dist/package && zip -qr ../soundtrack-tabs.zip module.json scripts styles)

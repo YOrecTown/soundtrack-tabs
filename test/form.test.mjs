@@ -142,7 +142,7 @@ test("GM add form saves browser and rich clipboard URLs but rejects a playlist b
   controls["soundtrack-tabs"].onChange(null,true);
   const popButton=document.body.all(e=>e.textContent==="YouTube в отдельном окне")[0];
   const childBody=new Element("body");
-  const child={closed:false,location:{pathname:"/modules/soundtrack-tabs/scripts/player-window.txt"},YT:globalThis.YT,document:{
+  const child={closed:false,location:{pathname:"/detached/index.html"},YT:globalThis.YT,document:{
     createElement:t=>new Element(t),body:childBody,head:new Element("head")
   },close(){this.closed=true;}};
   const opens=[];
@@ -152,7 +152,7 @@ test("GM add form saves browser and rich clipboard URLs but rejects a playlist b
   window.open=(...args)=>{opens.push(args);return child;};
   popButton.fire("click");
   assert.equal(opens.length,2);
-  assert.match(opens[1][0],/scripts[/]player-window[.]txt$/);
+  assert.match(opens[1][0],/detached[/]index[.]html$/);
   const [popLabel,audioUI,popMount]=childBody.children;
   assert.equal(popMount.tagName,"main","The player is mounted in a real document, not a loaded module HTML file");
   const popupVolume=audioUI.children[1];

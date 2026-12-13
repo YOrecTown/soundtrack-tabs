@@ -92,9 +92,10 @@ function togglePopup(){
     else updateLabels();
     return;
   }
-  const route=foundry.utils.getRoute("modules/"+M+"/scripts/player-window.txt");
+  // The desktop client sends arbitrary URLs to the system browser; this is its own detached-window route.
+  const route=foundry.utils.getRoute("detached/index.html");
   const child=window.open(route,"_blank","popup,width=360,height=300,resizable=yes");
-  if(!child){
+  if(!child||child.closed){
     ui.notifications?.warn("Браузер заблокировал окно. Разреши всплывающие окна для Foundry или используй плеер у карты.");
     return;
   }
@@ -144,8 +145,7 @@ function preparePopup(host,pathname){
   });
 }
 function buildPopup(host){
-  // Foundry serves module markup as text. Load a same-origin shell, then
-  // replace its text viewer with our own DOM and keep the normal HTTP origin.
+  // Populate Foundry’s empty, same-origin detached window with the player.
   const doc=host.document;
   doc.title="Музыка Foundry · YouTube";
   const meta=doc.createElement("meta");meta.name="viewport";meta.content="width=device-width, initial-scale=1";
