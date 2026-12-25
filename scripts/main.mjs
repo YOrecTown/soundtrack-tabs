@@ -1,4 +1,5 @@
 import {MODULE as M,DEFAULT_TABS,inspectVideo,pasteVideo,position,clampVolume,validVideo,inspectAudio,playable,fitPanel,videoDock,youtubeError,trackSources,seekSession,STATUS_LABELS,listenerCode,reconnectState} from "./core.mjs";
+import {audioError,diagnostic,appendDiagnostic,readRemoteDiagnostic,formatDiagnostics,forWorld} from "./diagnostics.mjs";
 
 const youtubeLoads=new WeakMap();
 let youtube, ytKey, ytDock, ytMount, dockFrame, videoHost, popup, popupUI, popupReady, popupButton, hasVideoPlayed=false, timelineReady=false, seekTimer, adminSeek, library, state, volume, tab, root, player, interval, serial=Promise.resolve(), localError="";
@@ -13,7 +14,43 @@ const clock=()=>Number.isFinite(game.time?.serverTime) ? game.time.serverTime : 
 const isGM=()=>!!game.user?.isGM;
 const isVideo=()=>!playable(state)&&validVideo(state?.video);
 const isActive=()=>(playable(state)||isVideo()) && ["playing","paused"].includes(state?.mode);
-const notify=(e)=>ui.notifications?.error("Саундтрек: "+(e.message||e));
+let diagnostics=[], latestIssue=null, diagBox, diagText, diagButton, diagCounter=0;
+const storageKey=()=>M+".diagnostics."+(game.world?.id||"world")+"."+(game.user?.id||"client");
+function restoreDiagnostics(){
+  try{const list=JSON.parse(globalThis.localStorage?.getItem(storageKey())||"[]");diagnostics=Array.isArray(list)?list.slice(0,60).map(readRemoteDiagnostic).filter(Boolean):[];}catch{diagnostics=[];}
+}
+function persistDiagnostics(){try{globalThis.localStorage?.setItem(storageKey(),JSON.stringify(diagnostics));}catch{}}
+function refreshDiagnostics(){
+  if(diagButton)diagButton.textContent="Ошибки"+(diagnostics.length?" ("+diagnostics.length+")":"");
+  if(diagText)diagText.value=formatDiagnostics(diagnostics)||"Ошибок пока нет.";
+}
+function saveIssue(entry){
+  const next=appendDiagnostic(diagnostics,entry);
+  if(next===diagnostics)return false;
+  diagnostics=next;persistDiagnostics();refreshDiagnostics();return true;
+}
+function reportIssue(code,message,{detail="",severity="error",kind=isVideo()?"youtube":playable(state)?"audio":"module",fatal=false,popupNotice=true}={}){
+  const entry=diagnostic({code,message,detail,severity,kind,track:state?.title||"",source:kind==="youtube"?state?.video:kind==="audio"?state?.audio:"",id:Date.now()+"-"+(++diagCounter),origin:game.user?.name||"Этот клиент"});
+  if(fatal)localError="["+entry.code+"] "+entry.message;
+  const fresh=saveIssue(entry);
+  if(fatal||severity==="warning")latestIssue=entry;
+  if(fresh){
+    const text="Саундтрек ["+entry.code+"]: "+entry.message;
+    if(popupNotice){if(severity==="warning")ui.notifications?.warn(text);else ui.notifications?.error(text);}
+    if(!isGM()&&game.user?.id)try{game.socket?.emit?.(CHANNEL,{type:"diagnostic",id:game.user.id,track:stamp(),issue:forWorld(entry)});}catch{}
+    console[severity==="warning"?"warn":"error"]?.("[Soundtrack Tabs]",entry);
+  }
+  return entry;
+}
+const notify=e=>reportIssue("MODULE_ACTION",e?.message||String(e),{kind:"module",detail:e?.name||""});
+async function copyDiagnostics(host=globalThis){
+  const output="Soundtrack Tabs "+(game.modules?.get?.(M)?.version||"0.1.10")+" · Foundry "+(game.version||"неизвестно")+"\n\n"+(formatDiagnostics(diagnostics)||"Ошибок пока нет.");
+  try{await host.navigator.clipboard.writeText(output);ui.notifications?.info("Журнал ошибок скопирован.");}
+  catch{if(diagBox){setPanel(true);diagBox.hidden=false;diagText?.focus?.();diagText?.select?.();}
+    ui.notifications?.info("Журнал открыт. Выдели текст и скопируй Ctrl+C.");}
+}
+function toggleDiagnostics(){if(diagBox){diagBox.hidden=!diagBox.hidden;refreshDiagnostics();}}
+
 const clone=(o)=>foundry.utils.deepClone(o);
 function node(tag, name, cls) { const n=document.createElement(tag); if (name) n.textContent=name; if(cls)n.className=cls; return n; }
 function button(text, cb, title) {
@@ -29,13 +66,16 @@ function directly(text, cb, title) {
 function textInput(label, placeholder) { const t=node("input"); t.type="text"; t.placeholder=placeholder||""; t.setAttribute("aria-label",label); return t; }
 function validTitle(v) { return String(v ?? "").trim().slice(0,100); }
 function sync(force=false) {
+  try{syncInternal(force);}catch(e){reportIssue("AUDIO_SYNC","Не удалось синхронизировать аудио.",{detail:e?.message,fatal:true});updateLabels();}
+}
+function syncInternal(force=false) {
   if(isVideo()){syncVideo(force);return;}
   if(!player||!joined||!isActive()||localError) return;
   if(player.readyState>=1 && (force || (state.mode==="playing" && !player.paused && Date.now()-lastSeek>5500))){
     const target=position(state,clock());
     const limit=Number.isFinite(player.duration)?Math.min(target,Math.max(0,player.duration-.1)):target;
     if(Math.abs(player.currentTime-limit)>(force ? .25 : 3.5)){
-      try{player.currentTime=limit;lastSeek=Date.now();}catch{}
+      try{player.currentTime=limit;lastSeek=Date.now();}catch(e){reportIssue("AUDIO_SEEK","Не удалось перемотать аудио.",{detail:e?.message,severity:"warning"});}
     }
   }
   if(state.mode==="paused"){
@@ -45,8 +85,8 @@ function sync(force=false) {
     pending=true;
     current.play().catch(e=>{
       if(player!==current || attempt!==playAttempt || state.mode!=="playing")return;
-      if(e.name==="NotAllowedError")blocked=true;
-      else if(e.name!=="AbortError")localError="Не удалось проиграть аудио. Проверь файл и доступ.";
+      if(e.name==="NotAllowedError"){blocked=true;reportIssue("AUDIO_AUTOPLAY_BLOCKED","Браузер заблокировал автозапуск. Нажми «Разрешить звук».",{severity:"warning",detail:e.message});}
+      else if(e.name!=="AbortError")reportIssue("AUDIO_PLAY_FAILED","Не удалось проиграть аудио.",{detail:e.name+": "+e.message,fatal:true});
     }).finally(()=>{if(player===current&&attempt===playAttempt){pending=false;updateLabels();}});
   }
 }
@@ -96,12 +136,12 @@ function togglePopup(){
   const route=foundry.utils.getRoute("detached/index.html");
   const child=window.open(route,"_blank","popup,width=360,height="+(isGM()?355:300)+",resizable=yes");
   if(!child||child.closed){
-    ui.notifications?.warn("Браузер заблокировал окно. Разреши всплывающие окна для Foundry или используй плеер у карты.");
+    reportIssue("POPUP_BLOCKED","Браузер заблокировал окно. Разреши всплывающие окна для Foundry или используй плеер у карты.",{kind:"youtube",severity:"warning"});
     return;
   }
   popup=child;
   popupReady=preparePopup(child,new URL(route,location.href||location.origin).pathname);
-  popupReady.catch(e=>{if(popup===child){closePopup();if(isVideo()&&isActive()&&joined)startLocal();else updateLabels();notify(e);}});
+  popupReady.catch(e=>{if(popup===child){reportIssue("POPUP_INIT",e.message,{kind:"youtube",detail:e.name});closePopup();if(isVideo()&&isActive()&&joined)startLocal();else updateLabels();}});
   if(isVideo()&&isActive())startLocal();
   else if(!joined){joined=true;optedOut=false;if(isActive())startLocal();else updateLabels();}
   else updateLabels();
@@ -162,7 +202,8 @@ function buildPopup(host){
   const hint=doc.createElement("p");hint.textContent="Окно можно свернуть обычной кнопкой Windows или убрать с экрана через Alt+Tab.";
   wireVolume(input);
   const seek=isGM()?makeSeek(doc,"popup"):null;
-  controls.append(name,input,percent);doc.body.replaceChildren(label,controls,...(seek?[seek.row]:[]),mount,hint);
+  const errors=doc.createElement("button");errors.type="button";errors.textContent="Скопировать журнал ошибок";errors.addEventListener("click",()=>copyDiagnostics(host));
+  controls.append(name,input,percent);doc.body.replaceChildren(label,controls,...(seek?[seek.row]:[]),mount,hint,errors);
   return {label,mount,volume:input,percent,seek};
 }
 function getYouTube(host){
@@ -172,9 +213,9 @@ function getYouTube(host){
       const doc=host.document;
       const script=doc.createElement("script");script.src="https://www.youtube.com/iframe_api";script.async=true;
       const stop=()=>{clearInterval(watch);clearTimeout(timeout);};
-      const fail=()=>{stop();script.remove();reject(new Error("YouTube недоступен. Для этого игрока нужен доступ к YouTube."));};
-      const watch=setInterval(()=>{if(host.closed){fail();return;}if(host.YT?.Player){stop();resolve(host.YT);}},100);
-      const timeout=setTimeout(fail,12000);script.addEventListener("error",fail,{once:true});doc.head.append(script);
+      const fail=(code)=>{stop();script.remove();const e=new Error("YouTube недоступен. Для этого игрока нужен доступ к YouTube.");e.code=code;reject(e);};
+      const watch=setInterval(()=>{if(host.closed){fail("YT_WINDOW_CLOSED");return;}if(host.YT?.Player){stop();resolve(host.YT);}},100);
+      const timeout=setTimeout(()=>fail("YT_API_TIMEOUT"),12000);script.addEventListener("error",()=>fail("YT_API_NETWORK"),{once:true});doc.head.append(script);
     }).catch(e=>{youtubeLoads.delete(host);throw e;});
     youtubeLoads.set(host,loading);
   }
@@ -191,6 +232,9 @@ function endVideo(){
   ytMount?.replaceChildren();
 }
 function syncVideo(force=false){
+  try{syncVideoInternal(force);}catch(e){reportIssue("YT_SYNC","Не удалось синхронизировать YouTube.",{detail:e?.message,fatal:true});updateLabels();}
+}
+function syncVideoInternal(force=false){
   if(!youtube||!joined||!isActive()||localError||pending)return;
   const wanted=position(state,clock());
   const duration=youtube.getDuration?.()||0;
@@ -243,7 +287,7 @@ async function startYouTube(g){
         }
         youtube.setVolume(volume);syncVideo();updateLabels();
       },
-      onAutoplayBlocked(){if(live()&&state.mode==="playing"){blocked=true;updateLabels();}},
+      onAutoplayBlocked(){if(live()&&state.mode==="playing"){blocked=true;reportIssue("YT_AUTOPLAY_BLOCKED","Браузер заблокировал автозапуск YouTube. Нажми ▶ в видео.",{severity:"warning"});updateLabels();}},
       onStateChange(e){
         if(!live())return;
         if(e.data===1||e.data===5)timelineReady=true;
@@ -254,10 +298,10 @@ async function startYouTube(g){
         if(e.data===0&&hasVideoPlayed)finishVideo();
         updateLabels();
       },
-      onError(e){if(live()){pending=false;localError=youtubeError(e.data);endVideo();updateLabels();}},
+      onError(e){if(live()){pending=false;reportIssue("YT_"+e.data,youtubeError(e.data),{detail:"YouTube IFrame API, onError="+e.data,fatal:true});endPlayer();updateLabels();}},
     }});
-    setTimeout(()=>{if(live()&&pending){endPlayer();localError="YouTube не ответил. Нажми «Повторить подключение».";updateLabels();}},16000);
-  }catch(e){if(live()){endPlayer();localError=e.message;updateLabels();}}
+    setTimeout(()=>{if(live()&&pending){endPlayer();reportIssue("YT_READY_TIMEOUT","YouTube не ответил. Нажми «Повторить подключение».",{fatal:true});updateLabels();}},16000);
+  }catch(e){if(live()){endPlayer();reportIssue(e.code||"YT_INIT",e.message||"Не удалось запустить плеер YouTube.",{detail:e.name,fatal:true});updateLabels();}}
 }
 function endPlayer() {
   generation++;playAttempt++;pending=false;blocked=false;
@@ -272,10 +316,10 @@ function selfCode(){
 function stamp(){return isActive()?String(state.token||"")+":"+String(state.refresh||""):"idle";}
 function sendReport(force=false){
   if(!game.user?.id)return;
-  const code=selfCode(), track=stamp(), key=code+"/"+track;
+  const code=selfCode(), track=stamp(), issue=["error","click"].includes(code)?latestIssue:null,key=code+"/"+track+"/"+(issue?.id||"");
   if(!force&&key===statusKey)return;
   statusKey=key;
-  game.socket?.emit?.(CHANNEL,{type:"listener",id:game.user.id,code,track});
+  try{game.socket?.emit?.(CHANNEL,{type:"listener",id:game.user.id,code,track,issue:forWorld(issue)});}catch(e){reportIssue("SOCKET_REPORT","Не удалось отправить статус мастеру.",{kind:"module",detail:e.message,severity:"warning"});}
 }
 function renderRoster(){
   if(!roster||!isGM()||!showAdmin)return;
@@ -286,7 +330,7 @@ function renderRoster(){
     if(!u.active){code="offline";text="Не в мире";}
     else if(!report||Date.now()-report.seen>47000){code="unknown";text="Нет свежего статуса";}
     else if(report.track!==stamp()&&!["off","optedout"].includes(report.code)){code="loading";text="Обновляется";}
-    else {code=report.code;text=STATUS_LABELS[code];}
+    else {code=report.code;text=STATUS_LABELS[code];if(report.issue&&["error","click"].includes(code))text+=" · ["+report.issue.code+"] "+report.issue.message;}
     const row=node("li",null,"st-listener");
     row.append(node("strong",u.name),node("span",text,"st-chip st-"+code));
     return row;
@@ -296,11 +340,26 @@ function renderRoster(){
   const count=items.filter(x=>["playing","muted","paused","localpause","waiting"].some(c=>x.children[1]?.className==="st-chip st-"+c)).length;
   roster.replaceChildren(node("h4","Подключение игроков"+(items.length?" · "+count+"/"+items.length:"")),items.length?ul:node("p","В этом мире ещё нет игроков.","st-muted"));
 }
+function storeRemoteIssue(u,issue){
+  if(!issue)return;
+  const entry={...issue,origin:u.name||u.id,at:Date.now()};
+  if(saveIssue(entry)){
+    const msg="Саундтрек · "+entry.origin+" ["+entry.code+"]: "+entry.message;
+    if(entry.severity==="warning")ui.notifications?.warn(msg);else ui.notifications?.error(msg);
+  }
+}
 function listenPacket(p){
   if(p?.type==="status-request"){if(!isGM())sendReport(true);return;}
-  if(!isGM()||p?.type!=="listener"||typeof p.id!=="string"||!Object.hasOwn(STATUS_LABELS,p.code)||typeof p.track!=="string"||p.track.length>128)return;
+  if(!isGM()||!p||typeof p.id!=="string"||p.id.length>128)return;
+  if(p.type==="diagnostic"){
+    const u=game.users?.get?.(p.id),issue=readRemoteDiagnostic(p.issue);
+    if(u&&!u.isGM&&issue)storeRemoteIssue(u,issue);
+    return;
+  }
+  if(p.type!=="listener"||typeof p.id!=="string"||!Object.hasOwn(STATUS_LABELS,p.code)||typeof p.track!=="string"||p.track.length>128)return;
   const u=game.users?.get?.(p.id);if(!u||u.isGM)return;
-  listeners.set(u.id,{code:p.code,track:p.track,seen:Date.now()});renderRoster();
+  const issue=readRemoteDiagnostic(p.issue);storeRemoteIssue(u,issue);
+  listeners.set(u.id,{code:p.code,track:p.track,issue,seen:Date.now()});renderRoster();
 }
 function earlyGesture(e){
   if(e.isTrusted===false||e.target?.closest?.('.soundtrack-tabs,[data-control="soundtrack-tabs"]'))return;
@@ -323,7 +382,7 @@ function updateLabels(){
   if(isGM() && admin && !admin.hidden){updateTransport();renderRoster();}
 }
 function startLocal() {
-  joined=true;optedOut=false;localError="";
+  joined=true;optedOut=false;localError="";latestIssue=null;
   if(!isActive()){updateLabels();return;}
   endPlayer();
   const g=generation;
@@ -335,7 +394,7 @@ function startLocal() {
   for(const name of ["playing","pause","waiting","canplay"])audio.addEventListener(name,()=>{if(live())updateLabels();});
   audio.addEventListener("error",()=>{
     if(!live())return;
-    localError="Аудиофайл не загрузился. Проверь, что он доступен игрокам.";
+    const media=audio.error;reportIssue("MEDIA_"+(media?.code||"UNKNOWN"),audioError(media?.code),{detail:media?.message||"HTMLAudioElement error",fatal:true});
     updateLabels();
   });
   audio.addEventListener("ended",()=>{
@@ -352,6 +411,8 @@ function startLocal() {
   const absolute=/^https?:/i.test(state.audio);
   audio.src=absolute?state.audio:foundry.utils.getRoute(state.audio.replace(/^[/]+/,""));
   sync(true);updateLabels();
+  const watchdog=setTimeout(()=>{if(live()&&isActive()&&!localError&&audio.readyState<2){reportIssue("AUDIO_LOAD_TIMEOUT","Аудио не загрузилось за 20 секунд. Проверь доступ к источнику.",{severity:"warning"});updateLabels();}},20000);
+  watchdog?.unref?.();
 }
 function handleJoin(){
   if(blocked&&(player||youtube)&&!localError){blocked=false;sync(true);updateLabels();return;}
@@ -360,13 +421,13 @@ function handleJoin(){
 }
 function receive(s) {
   const old=state; state=s||{};
-  if(!isActive()){endPlayer();localError="";updateLabels();return;}
+  if(!isActive()){endPlayer();localError="";latestIssue=null;updateLabels();return;}
   const changed=old?.token!==state.token||old?.audio!==state.audio||old?.video!==state.video;
   const reset=!!state.refresh&&state.refresh!==old?.refresh;
   if(changed&&!reset&&youtube&&!pending&&!localError&&isVideo()&&validVideo(old?.video)&&!playable(old)){
-    blocked=false;syncVideo();updateLabels();return;
+    blocked=false;latestIssue=null;syncVideo();updateLabels();return;
   }
-  if(changed||reset){endPlayer();localError="";}
+  if(changed||reset){endPlayer();localError="";latestIssue=null;}
   if(!optedOut&&(joined||(didInteract&&!isGM()&&!isVideo()))&&!player&&!youtube&&!pending&&!localError)startLocal();
   else if(old?.mode!==state.mode||old?.seek!==state.seek)sync(true);
   updateLabels();
@@ -393,7 +454,7 @@ async function playInternal(tabId,trackId,kind){
   const t=cur.find(x=>x.id===tabId)?.tracks.find(x=>x.id===trackId);
   const sources=trackSources(t);
   const source=sources.find(x=>x.kind===(kind||sources[0]?.kind));
-  if(!source)return;
+  if(!source)throw new Error("У трека нет доступного источника воспроизведения.");
   const {kind:type,...value}=source;
   await sendState({mode:"playing",...value,title:t.title,tabId,trackId,controller:game.user.id,base:type==="youtube" ? Number(t.start)||0 : 0,at:clock(),token:newId()});
   if(!joined)startLocal();
@@ -673,7 +734,13 @@ function createUI(){
   status=node("p",null,"st-muted");status.role="status";
   popupButton=directly("YouTube в отдельном окне",togglePopup,"Открывает одно окно для всех следующих роликов");
   const song=node("div",null,"st-song");song.append(trackLabel,joinBtn,popupButton,status);
-  body.append(song);
+  diagButton=directly("Ошибки",toggleDiagnostics,"Открыть журнал ошибок воспроизведения");
+  song.append(diagButton);
+  diagBox=node("section",null,"st-diagnostics");diagBox.hidden=true;
+  const header=node("div",null,"st-row");header.append(node("strong","Журнал ошибок"),button("Копировать",()=>copyDiagnostics()),
+    button("Очистить",()=>{diagnostics=[];persistDiagnostics();refreshDiagnostics();},"Очистить локальный журнал"));
+  diagText=node("textarea");diagText.readOnly=true;diagText.rows=8;diagText.setAttribute("aria-label","Технический журнал ошибок");
+  diagBox.append(header,diagText);body.append(song,diagBox);refreshDiagnostics();
   admin=node("section",null,"st-admin");admin.hidden=true;admin.setAttribute("aria-label","Плейлисты мастера");
   ytDock=node("aside",null,"st-youtube-dock");ytDock.hidden=true;ytDock.setAttribute("aria-label","Видео YouTube");
   ytMount=node("div",null,"st-youtube-mount");ytDock.append(ytMount);
@@ -689,7 +756,7 @@ Hooks.once("init",()=>{
 Hooks.once("ready",()=>{
   library=game.settings.get(M,"library");state=game.settings.get(M,"session");volume=clampVolume(game.settings.get(M,"myVolume"));
   panelLayout=game.settings.get(M,"panelLayout")||{};
-  createUI();
+  restoreDiagnostics();createUI();
   game.socket?.on?.(CHANNEL,listenPacket);
   game.socket?.on?.("connect",()=>{
     if(isGM())game.socket.emit(CHANNEL,{type:"status-request"});else sendReport(true);
@@ -704,7 +771,7 @@ Hooks.once("ready",()=>{
   statusesTimer=setInterval(()=>{if(isGM())renderRoster();else sendReport(true);},15000);
   document.addEventListener("pointerdown",earlyGesture,true);
   document.addEventListener("keydown",earlyGesture,true);
-  interval=setInterval(()=>{checkPopup();sync();},4500);
+  interval=setInterval(()=>{try{checkPopup();sync();}catch(e){reportIssue("SYNC_TICK","Ошибка фоновой синхронизации.",{detail:e.message,severity:"warning"});}},4500);
   if(isGM())seekTimer=setInterval(paintSeeks,500);
   document.addEventListener("visibilitychange",()=>{if(!document.hidden){checkPopup();sync();scheduleDock();}updateLabels();});
   window.addEventListener("resize",()=>{restorePanel(controls,"controls");restorePanel(admin,"playlist");scheduleDock();});

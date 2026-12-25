@@ -10,3 +10,4 @@ p{margin:6px 0;color:#d4d8e2;font-size:12px}
 .st-seek label{grid-column:1 / -1;font-weight:650}
 .st-seek input[type=range]{width:100%;margin:0;accent-color:#86b5ff}
 .st-seek output{white-space:nowrap;min-width:5.25em;text-align:right;font-size:12px}
+button{font:inherit;padding:5px 8px;color:#f3f5ff;background:#303a50;border:1px solid #6f7a94;border-radius:5px;cursor:pointer}

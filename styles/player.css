@@ -75,3 +75,7 @@ button.st-music-alert[data-control="soundtrack-tabs"],#soundtrack-tabs-ui .st-mu
 .st-seek label{grid-column:1 / -1;font-weight:650}
 .st-seek input[type=range]{width:100%;margin:0;accent-color:#86b5ff}
 .st-seek output{white-space:nowrap;min-width:5.25em;text-align:right;font-size:12px}
+
+.soundtrack-tabs .st-diagnostics{margin-top:5px;border:1px solid #6f7a94;border-radius:6px;padding:5px}
+.soundtrack-tabs .st-diagnostics textarea{box-sizing:border-box;width:100%;min-height:120px;resize:vertical;color:#f3f5ff;background:#182131;border:1px solid #6f7a94;padding:6px;font:11px/1.35 monospace;white-space:pre-wrap}
+.soundtrack-tabs .st-diagnostics .st-row{align-items:center}

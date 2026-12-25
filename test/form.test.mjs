@@ -17,7 +17,7 @@ class Element {
   fire(type,extra={}){this.handlers[type]({preventDefault(){},stopPropagation(){},...extra});}
 }
 test("GM add form saves browser and rich clipboard URLs but rejects a playlist by itself",async()=>{
-  const ready={},events={},reg=new Map(),values=new Map(),errors=[];
+  const ready={},events={},reg=new Map(),values=new Map(),errors=[],socketHandlers={},players=[{id:"player",name:"Тестовый игрок",isGM:false,active:true}];
   globalThis.Hooks={once:(k,f)=>ready[k]=f,on:(k,f)=>events[k]=f};
   const docEvents={};
   globalThis.document={body:new Element("body"),createElement:t=>new Element(t),addEventListener:(name,fn)=>{docEvents[name]=fn;}};
@@ -25,7 +25,7 @@ test("GM add form saves browser and rich clipboard URLs but rejects a playlist b
   globalThis.foundry={utils:{deepClone:structuredClone,randomID:()=>String(Math.random())}};
   const warnings=[];
   globalThis.ui={notifications:{error:t=>errors.push(t),warn:t=>warnings.push(t)}};
-  globalThis.game={user:{id:"gm",isGM:true},users:{contents:[]},settings:{
+  globalThis.game={user:{id:"gm",isGM:true},users:{contents:players,get:id=>players.find(u=>u.id===id)},socket:{on:(n,f)=>socketHandlers[n]=f,emit(){}},settings:{
     register:(m,k,c)=>{reg.set(k,c);values.set(k,c.default);},
     get:(m,k)=>values.get(k),
     set:async(m,k,v)=>{values.set(k,v);reg.get(k).onChange?.(v);}
@@ -201,6 +201,45 @@ test("GM add form saves browser and rich clipboard URLs but rejects a playlist b
     assert.equal(ytDock.hidden,false);
     assert.equal(yt[2].options.width,200);
     await game.settings.set("soundtrack-tabs","session",{mode:"stopped"});
+  }finally{globalThis.setTimeout=realTimeout;}
+
+  // The actual UI displays error codes from HTMLAudio and YouTube, with persistent journal and remote diagnostics.
+  play[0].fire("click");await new Promise(setImmediate);
+  const broken=played.at(-1);
+  broken.error={code:4,message:"Invalid source https://example.com/song.ogg?token=SECRET"};
+  broken.events.error();
+  assert.match(errors.at(-1),/MEDIA_4/);
+  const journal=document.body.all(e=>e.tagName==="textarea")[0];
+  assert.match(journal.value,/MEDIA_4/);
+  assert.doesNotMatch(journal.value,/SECRET/);
+  assert.match(journal.value,/river night.ogg/);
+  const issue={id:"remote-err-1",at:Date.now(),code:"YT_150",kind:"youtube",severity:"error",message:"Автор запретил встраивание",detail:"onError=150",track:"Example",source:"abcdefghijk",origin:"fake"};
+  socketHandlers["module.soundtrack-tabs"]({type:"diagnostic",id:"player",track:"remote",issue});
+  socketHandlers["module.soundtrack-tabs"]({type:"listener",id:"player",track:values.get("session").token+":",code:"error",issue});
+  assert.match(journal.value,/Тестовый игрок/);
+  assert.match(errors.at(-1),/Тестовый игрок.*YT_150/);
+  assert.equal((journal.value.match(/YT_150/g)||[]).length,1,"same remote report is deduplicated");
+  assert.doesNotMatch(journal.value,/fake/);
+  socketHandlers["module.soundtrack-tabs"]({type:"diagnostic",id:"player",issue:{...issue,id:"bad",message:"x".repeat(301)}});
+  assert.doesNotMatch(journal.value,/x{301}/);
+  globalThis.setTimeout=(...args)=>{const timer=realTimeout(...args);timer.unref();return timer;};
+  try{
+    videos[0].fire("click");await new Promise(setImmediate);
+    const failed=yt.at(-1);
+    failed.options.events.onReady({target:failed});
+    failed.options.events.onAutoplayBlocked();
+    assert.match(warnings.at(-1),/YT_AUTOPLAY_BLOCKED/);
+    failed.options.events.onError({data:153});
+    assert.match(errors.at(-1),/YT_153/);
+    assert.match(journal.value,/onError=153/);
+    assert.match(journal.value,/YT_AUTOPLAY_BLOCKED/);
+    assert.equal(failed.destroyed,true);
+    const before=journal.value;
+    failed.options.events.onError({data:100});
+    assert.equal(journal.value,before,"stale destroyed player must not emit new errors");
+    assert.equal(ytDock.hidden,true);
+    await game.settings.set("soundtrack-tabs","session",{mode:"stopped"});
+    assert.match(journal.value,/YT_153/,"stopping does not erase the journal");
   }finally{globalThis.setTimeout=realTimeout;}
 
 });
